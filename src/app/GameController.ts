@@ -238,11 +238,6 @@ export class GameController {
       return;
     }
     this.engine.triggerVolcano(intensity);
-    this.scene.focusVoxelPoint(
-      this.engine.volcano.craterX + 10,
-      this.engine.volcano.craterY - 6,
-      this.engine.volcano.craterZ + 10
-    );
   }
 
   followVillager(id: string | null): void {
@@ -254,7 +249,7 @@ export class GameController {
     const y = this.engine.world.getSurfaceHeight(x, z);
     this.scene.setFollowVillager(null);
     useGameStore.getState().setFollowingVillagerId(null);
-    this.scene.focusVoxelPoint(x, y, z, 36);
+    this.scene.focusVoxelPoint(x, y, z, 2.2);
   }
 
   resetCamera(): void {
@@ -342,7 +337,7 @@ export class GameController {
   };
 
   private onResize = (): void => {
-    this.scene.resize(window.innerWidth, window.innerHeight);
+    this.scene.resize(window.innerWidth, window.innerHeight, this.engine);
   };
 
   private onWindowBlur = (): void => {
@@ -614,7 +609,7 @@ export class GameController {
 
   private onWheel = (e: WheelEvent): void => {
     e.preventDefault();
-    this.scene.zoom(e.deltaY);
+    this.scene.zoom(e.deltaY, e.clientX, e.clientY);
   };
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -655,6 +650,11 @@ export class GameController {
 
     if (e.key === 'r' || e.key === 'R') {
       this.resetCamera();
+      return;
+    }
+
+    if (e.key === 'd' || e.key === 'D') {
+      state.updateSettings({ debugOverlay: !state.settings.debugOverlay });
       return;
     }
 

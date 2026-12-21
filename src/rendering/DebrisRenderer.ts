@@ -108,9 +108,10 @@ export class DebrisRenderer {
     });
     const puffGeo = new THREE.SphereGeometry(1, 10, 8);
     const cloudConfigs = [
-      { x: -10, y: 15.8, z: -6, s: 1.0, speed: 0.32 },
-      { x: 4, y: 16.6, z: -8, s: 1.25, speed: 0.24 },
-      { x: 11, y: 15.2, z: 5, s: 0.85, speed: 0.38 },
+      { x: -16, y: 17.5, z: -10, s: 1.25, speed: 0.34 },
+      { x: 5, y: 18.6, z: -14, s: 1.45, speed: 0.26 },
+      { x: 16, y: 16.8, z: 9, s: 1.05, speed: 0.40 },
+      { x: -8, y: 17.8, z: 14, s: 1.15, speed: 0.30 },
     ];
     for (const cfg of cloudConfigs) {
       const g = new THREE.Group();
@@ -232,7 +233,7 @@ export class DebrisRenderer {
       const c = this.clouds[i];
       c.mesh.position.x += c.speed * realDt;
       c.mesh.position.y = c.baseY + Math.sin(timeSec * 0.4 + i * 2.1) * 0.14;
-      if (c.mesh.position.x > 19) c.mesh.position.x = -19;
+      if (c.mesh.position.x > 27) c.mesh.position.x = -27;
       // Darken clouds subtly during ashfall/eruption
       const firstMesh = c.mesh.children[0] as THREE.Mesh;
       const mat = firstMesh.material as THREE.MeshStandardMaterial;

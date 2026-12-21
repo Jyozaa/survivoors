@@ -2,43 +2,46 @@
 
 ## 1. Automated Verification
 
-All checks ran cleanly on Node.js `v26.8.1` / macOS:
+Verified on Node.js `v26.8.1` / macOS:
 
 - **Typecheck (`npm run typecheck`):** Passed (`tsc --noEmit`, 0 errors).
-- **Deterministic Simulation Tests (`npm run test`):** Passed (`11 / 11` tests in `src/tests/simulation.test.ts`, ~2.9s total):
-  1. Deterministic seeded generation reproduces identical `128 × 96 × 64` voxel data, structures, water volume, and 16 villagers.
-  2. Impact tool respects material resistance, protects bedrock anchor, and marks chunk-boundary neighbors dirty.
-  3. Continuous interpolated carve stroke opens channels and redirects live surface water into previously dry cells (non-negative, finite depths).
-  4. Bounded structural support detaches unsupported floating voxel clusters within the debris cap and settles rubble.
-  5. Rain tool accumulates bounded water and stops cleanly upon release.
-  6. Volcano progresses through `DORMANT` → `UNREST` → `ERUPTING` → `FLOWING` / `QUIESCENT`, rejects duplicate concurrent triggers, and permanently deposits `COOLED_LAVA` basalt voxels.
-  7. Localized quake genuinely fractures terrain/structures and enforces cooldown.
-  8. Baseline calm village sustains all 16 villagers (`Stable`); damaging `Old Mill Bridge` measurably degrades structure integrity/state.
-  9. Civilization recovery & decline: losing all cottages with safe land/wood spawns a real voxel `Refuge Camp`; lethal lava engulfment reduces living population to `0` (`Abandoned`) with zero magic respawning.
-  10. Fixed clock halts on pause, scales with speed, and clamps huge tab-resume deltas (`5.0s` → `<= 4` ticks).
-  11. Save/load RLE roundtrip restores modified terrain, fluids, volcano phase, tick, and agents; malformed/wrong-version saves fail gracefully without overwriting active world state.
-- **Production Build (`npm run build`):** Passed cleanly in `1.27s` (`dist/` bundle self-hosts all fonts & JS chunks).
+- **Automated Regression Suite (`npm run test`):** Passed **`18 / 18` tests** across 2 suites (`5.23s` total):
+  - `src/tests/simulation.test.ts` (`10 / 10`):
+    - Deterministic `192 × 192 × 64` square Sleeping Mountain generation, matching `96 × 96` nav dimensions, 32 villagers, 4 bridges, 5 farms, `>= 40` shelter capacity.
+    - Impact resistance, bedrock anchor protection, chunk-boundary dirty scheduling.
+    - Interpolated continuous carve stroke redirecting live water into dry ground (non-negative, finite depths).
+    - Bounded structural support detachment within debris caps.
+    - Rain accumulation & clean stop on release.
+    - Full volcano lifecycle (`DORMANT` → `UNREST` → `ERUPTING` → `FLOWING`/`QUIESCENT`), duplicate-trigger rejection, and permanent solidified basalt deposition (`2.94s` for 1,300 ticks across 36,864 columns & 32 evacuating villagers).
+    - Localized quake fracturing & cooldown enforcement.
+    - Idle baseline sustains all 32 villagers (`Stable`).
+    - Clock pause, speed scaling, and delta clamping.
+    - Save `v2` RLE roundtrip + graceful legacy `v1` rejection preserving existing state.
+  - `src/tests/ai_navigation.test.ts` (`8 / 8`):
+    - Immediate emergency interruption of active farming upon heat/fear spike (work timer cleared, zero remote harvest).
+    - Strict arrival validation preventing remote drinking when mid-travel.
+    - Long cross-island A* paths around lakes, explicitly distinguishing `budget_exceeded` from `unreachable`.
+    - Diagonal corner-cutting prevention across blocked obstacle pinches.
+    - Bridge deck continuity invalidation upon central span collapse.
+    - Terrain-validated continuous movement rejecting steps into lava or off-world.
+    - Multi-candidate reachable water selection bypassing lava-ringed closer puddles.
+    - Recovery `ConstructionProject` creation + camp voxel placement vs. unrecoverable decline to `Abandoned` (zero magic respawning).
+- **Production Build (`npm run build`):** Passed cleanly in `1.17s` with self-hosted fonts and chunks in `dist/`.
 
-## 2. Real Browser Playtest & Visual Inspection
+## 2. Interactive Browser Verification & Visual Review
 
-Verified interactively against the live Vite app (`http://localhost:5173/`) in headless/webview Chromium on macOS:
+Verified interactively against `http://localhost:5173/` in Chromium on macOS:
 
-- **Console Errors:** `0` across all test interactions, camera orbits, impacts, volcano eruptions, save/reload, and resizes.
-- **Network Failures:** `0` (`49 / 49` requests succeeded with HTTP 200; zero external font/CDN fetches).
-- **Measured Frame Rate:** `120 FPS` reported by live in-app frame telemetry in Settings during desktop `1280×720` playtest (steady responsive interaction during active eruption and chunk remeshing).
-- **Viewports Tested:**
-  - `1280×720` (Desktop standard): Full Sleeping Mountain diorama framed cleanly with crater, river, alpine lake, southern pond, village, and strata simultaneously readable. `144px` clearance between bottom hint bar and speed controls; Chronicle/Settings drawers sit `13.5px` above the tool dock with `104px` horizontal clearance from the `6 Volcano` button.
-  - `1440×900` (Desktop wide): Zero scrollbars, zero overlapping HUD controls.
-  - `430×932` (Narrow / Touch): Zero top-bar collision (`52.7px` clearance between `Touch` mode toggle and icon-only top-right buttons); status pill, speed bar, and 6-tool dock stack cleanly.
-- **Interactive Flows Verified:**
-  - Orbit (`RMB` drag) and Inspect (`Kael • Forager • Village Storehouse • Bringing wood to village reserves • Carrying 3 wood`).
-  - Impact tool (`2`): Carved crater on hillside and launched tumbling micro-voxel cubes.
-  - Volcano (`6`): Triggered unrest → active eruption at `5×` speed; lava poured down the western slope, collapsed `North Creek Crossing` and `Old Mill Bridge`, triggered villager `Evacuating` state, generated steam on river contact, and cooled into permanent dark basalt deposits (population shifted naturally from `16` → `15`).
-  - Persistence: Saved world snapshot at Day 3, reloaded browser page, loaded snapshot from World Menu, and confirmed restored Day 3 timestamp, `15` population, cooled basalt landscape, and Chronicle entries.
-  - Pause & Observation Mode (`H`): Pause froze simulation clock cleanly; Observation Mode hid all chrome leaving only a subtle `Show HUD` button.
-
-### Representative Captures
-
-- Calm diorama (`1280×720`): `docs/screenshots/calm.png`
-- Active eruption (`1280×720`): `docs/screenshots/eruption.png`
-- Narrow touch layout (`430×932`): `docs/screenshots/mobile.png`
+- **Console Errors:** `0` across all viewports and gameplay steps.
+- **Failed Network Requests:** `0` (`50 / 50` requests succeeded).
+- **Measured Performance (Settings Live Telemetry on `192 × 192 × 64`, 32 villagers, 576 chunks):**
+  - **Frame Rate:** `120 FPS` at `1280×720` (15/15 intact shelters, `118F • 41W • 18S` initial reserves).
+  - Smooth interactive zoom, orbit, eruption, evacuation, and `5×` speed progression without stutter.
+- **Camera Centering & Responsive Viewports:**
+  - `1920×1080`, `1440×900`, `1280×720`, and `430×932`: Square island mathematically centered horizontally & vertically with exposed geological strata, NW volcano, dual lakes, 4 bridges, and SE village cleanly visible and zero HUD overlap. `R` recenter and `Esc` follow-exit verified.
+- **Close-Up Sculpted Villager Verification (`docs/screenshots/villagers_closeup.png`):**
+  - Verified smooth `LatheGeometry` sculpted torsos, heads, straw hats, distinct hairstyles, cloaks, aprons, woven back-baskets, articulated 2-segment arms & legs, and grounded selection ring while following `Milo — Farmer`.
+- **AI & Navigation Debug Overlay (`docs/screenshots/debug_ai.png`):**
+  - Toggled via `D` key: verified live 3D nav grid (green walkable vs red water/building obstacles), accepted water-edge candidate marker, and live Context Inspector telemetry (`Path / Stuck: success (0 wp • s:0)`, `Top Utility Scores: seeking_water 0.32, socializing 0.31, exploring 0.19, eating 0.15`), confirming `Thirst` dropped from `63` → `2` strictly upon physical arrival at `Water's edge (149, 89)`.
+- **Volcano Eruption & Persistence (`docs/screenshots/eruption.png`):**
+  - Triggered eruption at `5×` speed (`Dormant` → `Erupting` → `Flowing` → `Dormant`), observed villagers evacuating, lava flowing down the crater saddle and cooling into basalt, and verified `v2` Save → page reload → Load restored Day 2 world state, terrain, and population cleanly.

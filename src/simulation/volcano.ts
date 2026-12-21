@@ -224,30 +224,30 @@ export class VolcanoController {
       this.craterHeat = 1.0;
       this.shakeEnvelope = (0.45 + Math.sin(this.phaseTimer * 7) * 0.15) * this.intensity * (1 - t * 0.35);
 
-      // Inject molten lava into crater & breach notch (capped conservative volume!)
-      const lavaRate = (1.6 + this.intensity * 3.4) * dt;
-      for (let dz = -2; dz <= 2; dz++) {
-        for (let dx = -2; dx <= 2; dx++) {
-          if (dx * dx + dz * dz <= 5) {
-            fluids.injectLava(cx + dx, cz + dz, lavaRate * 0.25, 1.0);
+      // Inject molten lava into crater & breach notch (capped conservative volume scaled for 192x192!)
+      const lavaRate = (2.4 + this.intensity * 4.4) * dt;
+      for (let dz = -3; dz <= 3; dz++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          if (dx * dx + dz * dz <= 9) {
+            fluids.injectLava(cx + dx, cz + dz, lavaRate * 0.22, 1.0);
           }
         }
       }
       // Also feed the SE crater breach lip so lava cascades down the valley slopes
-      fluids.injectLava(cx + 5, cz + 4, lavaRate * 0.55, 0.98);
-      fluids.injectLava(cx + 6, cz + 5, lavaRate * 0.42, 0.95);
+      fluids.injectLava(cx + 7, cz + 6, lavaRate * 0.62, 0.98);
+      fluids.injectLava(cx + 9, cz + 8, lavaRate * 0.48, 0.95);
 
       // Rhythmic ballistic volcanic bombs & dense ash plume
       this.emitAccum += dt;
-      const bombInterval = Math.max(0.28, 0.72 - this.intensity * 0.38);
+      const bombInterval = Math.max(0.24, 0.66 - this.intensity * 0.36);
       if (this.emitAccum >= bombInterval) {
         this.emitAccum = 0;
-        const count = this.intensity > 0.7 ? 2 : 1;
+        const count = this.intensity > 0.68 ? 2 : 1;
         for (let i = 0; i < count; i++) {
           // Bias trajectory slightly SE/E toward valley & foothills with wide natural scatter
-          const angle = rng.range(-0.6, 2.1);
-          const horizSpeed = rng.range(8.5, 18.5 + this.intensity * 11.5);
-          const vy = rng.range(16.0, 24.5 + this.intensity * 5.0);
+          const angle = rng.range(-0.5, 2.0);
+          const horizSpeed = rng.range(11.0, 23.0 + this.intensity * 15.0);
+          const vy = rng.range(17.5, 26.5 + this.intensity * 5.5);
           debris.spawnDebris(
             cx + rng.range(-2.5, 2.5),
             cy + 2.2,

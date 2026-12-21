@@ -10,7 +10,6 @@ interface Props {
 
 function Meter({ label, value, invert = false }: { label: string; value: number; invert?: boolean }) {
   const clamped = Math.max(0, Math.min(100, Math.round(value)));
-  // For hunger/thirst/fear, high is bad (invert=true); for health/energy, low is bad
   const danger = invert ? clamped > 72 : clamped < 28;
   const warn = invert ? clamped > 45 : clamped < 55;
   const cls = danger ? 'danger' : warn ? 'warn' : '';
@@ -32,7 +31,7 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
   const setSelection = useGameStore((s) => s.setSelection);
   const followingId = useGameStore((s) => s.followingVillagerId);
   const observationMode = useGameStore((s) => s.observationMode);
-  // Subscribe to summary tick so inspector meters update live
+  const debugOverlay = useGameStore((s) => s.settings.debugOverlay);
   useGameStore((s) => s.summary?.tick);
 
   if (!selection || !controller || observationMode) return null;
@@ -54,10 +53,12 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
       <aside className="panel context-inspector hud-interactive" aria-label="Inhabitant inspector">
         <div className="inspector-header">
           <div>
-            <div className="inspector-title">{v.name}</div>
+            <div className="inspector-title">
+              {v.name} — {v.role.charAt(0).toUpperCase() + v.role.slice(1)}
+            </div>
             <div className="inspector-sub">
-              {v.role.charAt(0).toUpperCase() + v.role.slice(1)} •{' '}
-              {v.status === 'deceased' ? 'Lost' : home ? home.name : 'Unsheltered'}
+              {v.status === 'deceased' ? 'Lost' : home ? home.name : 'Unsheltered'} •{' '}
+              {v.actionPhase.charAt(0).toUpperCase() + v.actionPhase.slice(1)}
             </div>
           </div>
           <div style={{ display: 'flex', gap: 4 }}>
@@ -83,7 +84,19 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
           </div>
         </div>
 
-        <div className="inspector-goal">{v.goalLabel}</div>
+        <div className="inspector-goal">
+          <div>{v.goalLabel}</div>
+          {v.reasonLabel && (
+            <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
+              {v.reasonLabel}
+            </div>
+          )}
+        </div>
+
+        <div className="inspector-kv" style={{ marginBottom: 6 }}>
+          <span>Destination</span>
+          <strong>{v.destinationLabel}</strong>
+        </div>
 
         {v.status !== 'deceased' && (
           <>
@@ -91,13 +104,38 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
             <Meter label="Energy" value={v.energy} />
             <Meter label="Hunger" value={v.hunger} invert />
             <Meter label="Thirst" value={v.thirst} invert />
-            {v.fear > 8 && <Meter label="Alarm" value={v.fear} invert />}
-            {v.carryingKind !== 'none' && (
+            {v.fear > 6 && <Meter label="Fear" value={v.fear} invert />}
+            {v.carryingKind !== 'none' && v.carryingAmount > 0 && (
               <div className="inspector-kv" style={{ marginTop: 6 }}>
                 <span>Carrying</span>
                 <strong>
                   {v.carryingAmount} {v.carryingKind}
                 </strong>
+              </div>
+            )}
+
+            {/* Toggleable AI / Navigation Debug Breakdown */}
+            {debugOverlay && (
+              <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
+                <div className="inspector-kv">
+                  <span>Path / Stuck</span>
+                  <strong>
+                    {v.pathStatus} ({v.path.length - v.pathIndex} wp • s:{v.stuckTicks})
+                  </strong>
+                </div>
+                {v.lastUtilityScores.length > 0 && (
+                  <div style={{ marginTop: 4 }}>
+                    <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 3, textTransform: 'uppercase' }}>
+                      Top Utility Scores
+                    </div>
+                    {v.lastUtilityScores.slice(0, 4).map((u, idx) => (
+                      <div key={`${u.action}-${idx}`} className="inspector-kv" style={{ fontSize: 11, padding: '1px 0' }}>
+                        <span>{u.action}</span>
+                        <strong>{u.score.toFixed(2)}</strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </>
@@ -179,7 +217,6 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
     );
   }
 
-  // Terrain / Fluid cell inspection
   const vx = Math.max(0, Math.min(engine.world.sizeX - 1, Math.floor(selection.x)));
   const vy = Math.max(0, Math.min(engine.world.sizeY - 1, Math.floor(selection.y)));
   const vz = Math.max(0, Math.min(engine.world.sizeZ - 1, Math.floor(selection.z)));

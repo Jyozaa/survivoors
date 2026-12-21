@@ -13,11 +13,14 @@ import { VolcanoController, type VolcanoSnapshot } from './volcano';
 
 export const FIXED_DT = 1 / 20; // 20 Hz deterministic simulation step
 export const DAY_DURATION_SECONDS = 180; // 3 minutes per simulated day at 1x speed
-export const SAVE_SCHEMA_VERSION = 1;
+export const SAVE_SCHEMA_VERSION = 2;
 
 export interface WorldSavePayload {
   version: number;
   savedAt: string;
+  sizeX: number;
+  sizeZ: number;
+  sizeY: number;
   seed: number;
   rngState: number;
   tick: number;
@@ -75,6 +78,12 @@ export class SimulationEngine {
   }
 
   private wireJournalListeners(): void {
+    // Keep navigation and fluid ground-height dirty regions synchronized incrementally!
+    this.events.on('terrain_changed', ({ minX, minZ, maxX, maxZ }) => {
+      this.civ.nav.markRegionDirty(minX, minZ, maxX, maxZ);
+      this.fluids.markGroundDirty(minX, minZ, maxX, maxZ);
+    });
+
     this.events.on('volcano_phase_changed', ({ to, intensity }) => {
       if (to === 'UNREST') {
         this.journal.record({
@@ -275,7 +284,7 @@ export class SimulationEngine {
       timeOfDay: this.timeOfDay,
       type: 'world_start',
       title: 'Sleeping Mountain at peace',
-      detail: 'Sixteen villagers tend cottages, fields, and bridges beneath a quiet western crater.',
+      detail: `${this.civ.initialPopulation} villagers tend cottages, farms, and bridges across the valley beneath a quiet western crater.`,
       cause: 'nature',
       worldX: this.generatedMeta.villageCenter.x,
       worldZ: this.generatedMeta.villageCenter.z,
@@ -506,12 +515,14 @@ export class SimulationEngine {
       shelterCapacity: this.civ.getTotalShelterCapacity(),
       intactBuildings,
       totalBuildings: buildings.length,
+      activeProjects: this.civ.projects.filter((p) => p.active).length,
       settlementStatus: this.civ.getSettlementStatus(this.volcano),
       stocks: { ...this.civ.stocks },
       weather,
       activeDebrisCount: this.debris.activeDebrisCount,
       quakeCooldown: this.quakeCooldown,
       fps,
+      worldDims: { x: this.world.sizeX, z: this.world.sizeZ, y: this.world.sizeY },
     };
   }
 
@@ -523,6 +534,9 @@ export class SimulationEngine {
     return {
       version: SAVE_SCHEMA_VERSION,
       savedAt: new Date().toISOString(),
+      sizeX: this.world.sizeX,
+      sizeZ: this.world.sizeZ,
+      sizeY: this.world.sizeY,
       seed: this.seed,
       rngState: this.rng.getState(),
       tick: this.tick,
@@ -547,10 +561,23 @@ export class SimulationEngine {
       return { ok: false, error: 'Save file is empty or malformed.' };
     }
     const p = payload as Partial<WorldSavePayload>;
+    if (p.version === 1) {
+      return {
+        ok: false,
+        error:
+          'Legacy rectangular world save (v1) detected. The expanded 192×192 square island requires a new world; your legacy save has been preserved untouched.',
+      };
+    }
     if (p.version !== SAVE_SCHEMA_VERSION) {
       return {
         ok: false,
         error: `Unsupported save version (${String(p.version)}). Expected version ${SAVE_SCHEMA_VERSION}.`,
+      };
+    }
+    if (p.sizeX !== this.world.sizeX || p.sizeZ !== this.world.sizeZ || p.sizeY !== this.world.sizeY) {
+      return {
+        ok: false,
+        error: `Save dimensions (${p.sizeX}×${p.sizeZ}×${p.sizeY}) do not match current world (${this.world.sizeX}×${this.world.sizeZ}×${this.world.sizeY}).`,
       };
     }
     if (

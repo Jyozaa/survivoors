@@ -156,6 +156,16 @@ export const Modals: React.FC<Props> = ({ controller }) => {
               />
             </div>
 
+            <div className="setting-row">
+              <label htmlFor="chk-debug">AI & Navigation Debug (D)</label>
+              <input
+                id="chk-debug"
+                type="checkbox"
+                checked={settings.debugOverlay}
+                onChange={(e) => updateSettings({ debugOverlay: e.target.checked })}
+              />
+            </div>
+
             {summary && (
               <div
                 style={{
@@ -166,6 +176,12 @@ export const Modals: React.FC<Props> = ({ controller }) => {
                   border: '1px solid var(--border)',
                 }}
               >
+                <div className="inspector-kv">
+                  <span>Island Volume</span>
+                  <strong>
+                    {summary.worldDims.x} × {summary.worldDims.z} × {summary.worldDims.y}
+                  </strong>
+                </div>
                 <div className="inspector-kv">
                   <span>Frame Rate</span>
                   <strong>{summary.fps} FPS</strong>

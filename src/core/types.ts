@@ -37,6 +37,7 @@ export interface GameSettings {
   reducedMotion: boolean;
   showToolHints: boolean;
   cameraTouchMode: 'interact' | 'camera';
+  debugOverlay: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -48,6 +49,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   reducedMotion: false,
   showToolHints: true,
   cameraTouchMode: 'interact',
+  debugOverlay: false,
 };
 
 export type StructureKind = 'cottage' | 'storehouse' | 'barn' | 'bridge' | 'farm' | 'camp';
@@ -79,14 +81,34 @@ export interface StructureData {
   variant: number;
 }
 
+export interface ConstructionProject {
+  id: string;
+  structureId: string;
+  name: string;
+  kind: 'camp' | 'cottage' | 'repair_structure' | 'repair_bridge';
+  x: number;
+  z: number;
+  woodRequired: number;
+  stoneRequired: number;
+  woodDelivered: number;
+  stoneDelivered: number;
+  workRequired: number;
+  workDone: number;
+  assignedWorkerIds: string[];
+  active: boolean;
+}
+
 export type VillagerRole = 'forager' | 'builder' | 'farmer' | 'scout';
 
 export type VillagerHealthStatus = 'alive' | 'incapacitated' | 'deceased';
+
+export type ActionPhase = 'selecting' | 'navigating' | 'performing' | 'interrupted';
 
 export type VillagerActivity =
   | 'idle'
   | 'walking'
   | 'evacuating'
+  | 'startled'
   | 'seeking_water'
   | 'eating'
   | 'resting'
@@ -94,17 +116,43 @@ export type VillagerActivity =
   | 'gathering_stone'
   | 'farming'
   | 'salvaging'
+  | 'delivering'
   | 'building'
   | 'repairing'
-  | 'socializing';
+  | 'exploring'
+  | 'regrouping'
+  | 'socializing'
+  | 'trapped';
+
+export type HairStyle = 'crop' | 'bob' | 'bun' | 'braids' | 'wavy' | 'curly';
+export type GarmentStyle = 'tunic' | 'apron' | 'cloak' | 'skirt';
+export type HatStyle = 'none' | 'straw' | 'hood' | 'cap' | 'headband';
 
 export interface VillagerAppearance {
   tunicColor: string;
+  accentColor: string;
   trouserColor: string;
   hairColor: string;
   skinColor: string;
-  hatStyle: 'none' | 'straw' | 'hood' | 'cap';
-  scale: number;
+  hairStyle: HairStyle;
+  garmentStyle: GarmentStyle;
+  hatStyle: HatStyle;
+  heightScale: number;
+  buildWidth: number;
+}
+
+export interface UtilityScoreEntry {
+  action: VillagerActivity;
+  score: number;
+  reason: string;
+}
+
+export interface FailedTargetMemory {
+  key: string;
+  x: number;
+  z: number;
+  untilTick: number;
+  navRevision: number;
 }
 
 export interface VillagerData {
@@ -115,7 +163,8 @@ export interface VillagerData {
   x: number; // voxel coordinates (float)
   y: number;
   z: number;
-  facing: number; // radians
+  facing: number; // current smooth facing radians
+  targetFacing: number;
   speed: number;
   hunger: number; // 0 = full, 100 = starving
   thirst: number; // 0 = hydrated, 100 = dehydrated
@@ -126,21 +175,36 @@ export interface VillagerData {
   carryingKind: 'none' | 'wood' | 'stone' | 'food' | 'water';
   carryingAmount: number;
   activity: VillagerActivity;
+  actionPhase: ActionPhase;
   goalLabel: string;
+  reasonLabel: string;
+  destinationLabel: string;
   targetX: number;
   targetZ: number;
   targetStructureId: string | null;
+  targetProjectId: string | null;
+  reservedResourceKey: string | null;
   path: Array<{ x: number; z: number }>;
   pathIndex: number;
+  pathStatus: 'none' | 'success' | 'unreachable' | 'budget_exceeded' | 'invalid';
   actionTimer: number;
+  actionDuration: number;
   decisionCooldown: number;
+  commitmentUntilTick: number;
+  startleTimer: number;
   stuckTicks: number;
+  lastProgressX: number;
+  lastProgressZ: number;
   caution: number; // 0..1
   curiosity: number; // 0..1
   diligence: number; // 0..1
+  sociability: number; // 0..1
   animPhase: number;
   appearance: VillagerAppearance;
   lastHeardDangerTick: number;
+  failedTargets: FailedTargetMemory[];
+  lastUtilityScores: UtilityScoreEntry[];
+  candidatePoints?: Array<{ x: number; z: number; accepted: boolean }>;
 }
 
 export type WildlifeSpecies = 'rabbit' | 'bird';
@@ -165,6 +229,8 @@ export interface VillageStocks {
   food: number;
   wood: number;
   stone: number;
+  reservedWood: number;
+  reservedStone: number;
 }
 
 export interface SelectionTarget {
@@ -186,7 +252,7 @@ export interface VolcanoStatusSummary {
 export interface SimSummary {
   tick: number;
   day: number;
-  timeOfDay: number; // 0..1 (0.25 = dawn, 0.5 = noon, 0.75 = dusk)
+  timeOfDay: number;
   timeString: string;
   paused: boolean;
   speed: number;
@@ -198,10 +264,12 @@ export interface SimSummary {
   shelterCapacity: number;
   intactBuildings: number;
   totalBuildings: number;
+  activeProjects: number;
   settlementStatus: SettlementStatus;
   stocks: VillageStocks;
   weather: 'Clear' | 'Overcast' | 'Raining' | 'Ashfall';
   activeDebrisCount: number;
   quakeCooldown: number;
   fps: number;
+  worldDims: { x: number; z: number; y: number };
 }

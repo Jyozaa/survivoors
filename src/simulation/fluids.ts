@@ -40,15 +40,12 @@ export class FluidHeatSystem {
   waterEdgeOutflow = 0;
   totalSolidifiedLavaVoxels = 0;
 
-  /** Track baseline water distribution to detect genuine river diversion */
-  private initialDryChecks: Array<{ x: number; z: number }> = [
-    { x: 95, z: 48 },
-    { x: 96, z: 62 },
-    { x: 46, z: 54 },
-  ];
+  /** Track baseline dry meadow points (normalized) to detect genuine river diversion */
+  private initialDryChecks: Array<{ x: number; z: number }> = [];
   private riverDiversionLogged = false;
 
   private lastTerrainVersion = -1;
+  private dirtyGroundBoxes: Array<{ minX: number; minZ: number; maxX: number; maxZ: number }> = [];
 
   constructor() {
     const n = this.cellCount;
@@ -85,6 +82,11 @@ export class FluidHeatSystem {
     this.wetness.fill(0);
     this.springX = spring.x;
     this.springZ = spring.z;
+    this.initialDryChecks = [
+      { x: Math.round(this.sizeX * 0.72), z: Math.round(this.sizeZ * 0.56) },
+      { x: Math.round(this.sizeX * 0.75), z: Math.round(this.sizeZ * 0.68) },
+      { x: Math.round(this.sizeX * 0.34), z: Math.round(this.sizeZ * 0.58) },
+    ];
     this.waterEdgeOutflow = 0;
     this.totalSolidifiedLavaVoxels = 0;
     this.riverDiversionLogged = false;
@@ -96,8 +98,43 @@ export class FluidHeatSystem {
     }
   }
 
+  markGroundDirty(minX: number, minZ: number, maxX: number, maxZ: number): void {
+    this.dirtyGroundBoxes.push({
+      minX: Math.max(0, minX),
+      minZ: Math.max(0, minZ),
+      maxX: Math.min(this.sizeX - 1, maxX),
+      maxZ: Math.min(this.sizeZ - 1, maxZ),
+    });
+  }
+
   syncGroundHeight(world: VoxelWorld, force = false): void {
-    if (!force && world.terrainVersion === this.lastTerrainVersion) return;
+    if (force) {
+      this.dirtyGroundBoxes.length = 0;
+      this.lastTerrainVersion = world.terrainVersion;
+      for (let z = 0; z < this.sizeZ; z++) {
+        const row = z * this.sizeX;
+        for (let x = 0; x < this.sizeX; x++) {
+          this.groundY[row + x] = world.getGroundHeight(x, z);
+        }
+      }
+      return;
+    }
+
+    if (this.dirtyGroundBoxes.length > 0) {
+      for (const b of this.dirtyGroundBoxes) {
+        for (let z = b.minZ; z <= b.maxZ; z++) {
+          const row = z * this.sizeX;
+          for (let x = b.minX; x <= b.maxX; x++) {
+            this.groundY[row + x] = world.getGroundHeight(x, z);
+          }
+        }
+      }
+      this.dirtyGroundBoxes.length = 0;
+      this.lastTerrainVersion = world.terrainVersion;
+      return;
+    }
+
+    if (world.terrainVersion === this.lastTerrainVersion) return;
     this.lastTerrainVersion = world.terrainVersion;
     for (let z = 0; z < this.sizeZ; z++) {
       const row = z * this.sizeX;
@@ -228,18 +265,17 @@ export class FluidHeatSystem {
     const sx = this.sizeX;
     const sz = this.sizeZ;
 
-    // 1. Mountain spring feeds river steadily (capped so lakes don't overflow in idle)
+    // 1. Mountain spring feeds river steadily (scaled cleanly for expanded square island)
     const springIdx = this.springZ * sx + this.springX;
-    if (this.waterDepth[springIdx] < 1.9) {
-      this.waterDepth[springIdx] = Math.min(2.1, this.waterDepth[springIdx] + 0.85 * dt);
+    if (this.waterDepth[springIdx] < 2.2) {
+      this.waterDepth[springIdx] = Math.min(2.4, this.waterDepth[springIdx] + 1.15 * dt);
     }
 
-    // 2. Conservative Water Heightfield Flux Step (2 substeps for crisp responsiveness)
-    const waterSubsteps = 2;
-    const wDt = dt / waterSubsteps;
-    const wFlowRate = Math.min(0.24, 3.2 * wDt); // strictly <= 0.25 for stability
+    // 2. Conservative Water Heightfield Flux Step (strictly <= 0.24 CFL stability)
+    const wDt = dt;
+    const wFlowRate = Math.min(0.24, 3.8 * wDt);
 
-    for (let sub = 0; sub < waterSubsteps; sub++) {
+    for (let sub = 0; sub < 1; sub++) {
       this.waterDelta.fill(0);
 
       for (let z = 0; z < sz; z++) {

@@ -1,17 +1,29 @@
 import { MaterialId } from './materials';
+import {
+  CHUNK_SIZE,
+  CHUNKS_X,
+  CHUNKS_Y,
+  CHUNKS_Z,
+  TOTAL_CHUNKS,
+  VOXEL_SCALE,
+  WORLD_CONFIG,
+  WORLD_SIZE_X,
+  WORLD_SIZE_Y,
+  WORLD_SIZE_Z,
+} from './worldConfig';
 
-export const WORLD_SIZE_X = 128;
-export const WORLD_SIZE_Z = 96;
-export const WORLD_SIZE_Y = 64;
-export const CHUNK_SIZE = 16;
-
-export const CHUNKS_X = WORLD_SIZE_X / CHUNK_SIZE; // 8
-export const CHUNKS_Z = WORLD_SIZE_Z / CHUNK_SIZE; // 6
-export const CHUNKS_Y = WORLD_SIZE_Y / CHUNK_SIZE; // 4
-export const TOTAL_CHUNKS = CHUNKS_X * CHUNKS_Z * CHUNKS_Y; // 192
-
-/** World scale: 1 voxel = 0.25 Three.js world units -> 32 x 24 x 16 diorama */
-export const VOXEL_SCALE = 0.25;
+export {
+  CHUNK_SIZE,
+  CHUNKS_X,
+  CHUNKS_Y,
+  CHUNKS_Z,
+  TOTAL_CHUNKS,
+  VOXEL_SCALE,
+  WORLD_CONFIG,
+  WORLD_SIZE_X,
+  WORLD_SIZE_Y,
+  WORLD_SIZE_Z,
+};
 
 export interface VoxelRaycastHit {
   x: number;
@@ -25,28 +37,46 @@ export interface VoxelRaycastHit {
 }
 
 /**
- * Single authoritative voxel grid for the entire diorama.
- * Packed Uint8Array storage (786,432 bytes), cached column heightmap,
- * and dirty-chunk tracking for incremental remeshing.
+ * Single authoritative voxel grid for the entire square miniature island.
+ * Packed Uint8Array storage, cached column heightmap, and dirty-chunk tracking.
  */
 export class VoxelWorld {
-  readonly sizeX = WORLD_SIZE_X;
-  readonly sizeZ = WORLD_SIZE_Z;
-  readonly sizeY = WORLD_SIZE_Y;
+  readonly sizeX: number;
+  readonly sizeZ: number;
+  readonly sizeY: number;
+  readonly chunkSize: number;
+  readonly chunksX: number;
+  readonly chunksZ: number;
+  readonly chunksY: number;
+  readonly totalChunks: number;
 
   /** Indexed as (y * sizeZ + z) * sizeX + x */
   readonly data: Uint8Array;
   /** Top solid voxel Y + 1 (0 if column is empty). Indexed as z * sizeX + x */
   readonly heightMap: Uint8Array;
-  /** Dirty chunk flags. Indexed as (cy * CHUNKS_Z + cz) * CHUNKS_X + cx */
+  /** Dirty chunk flags. Indexed as (cy * chunksZ + cz) * chunksX + cx */
   readonly dirtyChunks: Uint8Array;
-  /** Dirty nav columns mask or counter */
+  /** Monotonic counter incremented on every voxel edit */
   terrainVersion = 0;
 
-  constructor() {
+  constructor(
+    sizeX = WORLD_CONFIG.sizeX,
+    sizeZ = WORLD_CONFIG.sizeZ,
+    sizeY = WORLD_CONFIG.sizeY,
+    chunkSize = WORLD_CONFIG.chunkSize
+  ) {
+    this.sizeX = sizeX;
+    this.sizeZ = sizeZ;
+    this.sizeY = sizeY;
+    this.chunkSize = chunkSize;
+    this.chunksX = Math.ceil(sizeX / chunkSize);
+    this.chunksZ = Math.ceil(sizeZ / chunkSize);
+    this.chunksY = Math.ceil(sizeY / chunkSize);
+    this.totalChunks = this.chunksX * this.chunksZ * this.chunksY;
+
     this.data = new Uint8Array(this.sizeX * this.sizeZ * this.sizeY);
     this.heightMap = new Uint8Array(this.sizeX * this.sizeZ);
-    this.dirtyChunks = new Uint8Array(TOTAL_CHUNKS);
+    this.dirtyChunks = new Uint8Array(this.totalChunks);
     this.dirtyChunks.fill(1);
   }
 
@@ -63,7 +93,7 @@ export class VoxelWorld {
   }
 
   chunkIndex(cx: number, cy: number, cz: number): number {
-    return (cy * CHUNKS_Z + cz) * CHUNKS_X + cx;
+    return (cy * this.chunksZ + cz) * this.chunksX + cx;
   }
 
   get(x: number, y: number, z: number): MaterialId {
@@ -115,7 +145,7 @@ export class VoxelWorld {
     return this.heightMap[zi * this.sizeX + xi];
   }
 
-  /** Returns solid terrain height excluding tree canopies (useful for ground fluids/walking) */
+  /** Returns solid terrain height excluding tree canopies/trunks (for fluids & walking) */
   getGroundHeight(x: number, z: number): number {
     const xi = Math.max(0, Math.min(this.sizeX - 1, Math.floor(x)));
     const zi = Math.max(0, Math.min(this.sizeZ - 1, Math.floor(z)));
@@ -151,33 +181,30 @@ export class VoxelWorld {
   }
 
   markVoxelDirty(x: number, y: number, z: number): void {
-    const cx = x >> 4;
-    const cy = y >> 4;
-    const cz = z >> 4;
+    const cs = this.chunkSize;
+    const cx = Math.floor(x / cs);
+    const cy = Math.floor(y / cs);
+    const cz = Math.floor(z / cs);
     this.dirtyChunks[this.chunkIndex(cx, cy, cz)] = 1;
 
-    // Mark adjacent chunks if voxel sits on a chunk boundary (for face culling + vertex AO)
-    const lx = x & 15;
-    const ly = y & 15;
-    const lz = z & 15;
+    const lx = x % cs;
+    const ly = y % cs;
+    const lz = z % cs;
+    const last = cs - 1;
 
     if (lx === 0 && cx > 0) this.dirtyChunks[this.chunkIndex(cx - 1, cy, cz)] = 1;
-    if (lx === 15 && cx < CHUNKS_X - 1) this.dirtyChunks[this.chunkIndex(cx + 1, cy, cz)] = 1;
+    if (lx === last && cx < this.chunksX - 1) this.dirtyChunks[this.chunkIndex(cx + 1, cy, cz)] = 1;
     if (ly === 0 && cy > 0) this.dirtyChunks[this.chunkIndex(cx, cy - 1, cz)] = 1;
-    if (ly === 15 && cy < CHUNKS_Y - 1) this.dirtyChunks[this.chunkIndex(cx, cy + 1, cz)] = 1;
+    if (ly === last && cy < this.chunksY - 1) this.dirtyChunks[this.chunkIndex(cx, cy + 1, cz)] = 1;
     if (lz === 0 && cz > 0) this.dirtyChunks[this.chunkIndex(cx, cy, cz - 1)] = 1;
-    if (lz === 15 && cz < CHUNKS_Z - 1) this.dirtyChunks[this.chunkIndex(cx, cy, cz + 1)] = 1;
+    if (lz === last && cz < this.chunksZ - 1) this.dirtyChunks[this.chunkIndex(cx, cy, cz + 1)] = 1;
 
-    // Diagonal edge chunks for AO consistency on borders
     if (lx === 0 && lz === 0 && cx > 0 && cz > 0) this.dirtyChunks[this.chunkIndex(cx - 1, cy, cz - 1)] = 1;
-    if (lx === 15 && lz === 0 && cx < CHUNKS_X - 1 && cz > 0) this.dirtyChunks[this.chunkIndex(cx + 1, cy, cz - 1)] = 1;
-    if (lx === 0 && lz === 15 && cx > 0 && cz < CHUNKS_Z - 1) this.dirtyChunks[this.chunkIndex(cx - 1, cy, cz + 1)] = 1;
-    if (lx === 15 && lz === 15 && cx < CHUNKS_X - 1 && cz < CHUNKS_Z - 1) this.dirtyChunks[this.chunkIndex(cx + 1, cy, cz + 1)] = 1;
+    if (lx === last && lz === 0 && cx < this.chunksX - 1 && cz > 0) this.dirtyChunks[this.chunkIndex(cx + 1, cy, cz - 1)] = 1;
+    if (lx === 0 && lz === last && cx > 0 && cz < this.chunksZ - 1) this.dirtyChunks[this.chunkIndex(cx - 1, cy, cz + 1)] = 1;
+    if (lx === last && lz === last && cx < this.chunksX - 1 && cz < this.chunksZ - 1) this.dirtyChunks[this.chunkIndex(cx + 1, cy, cz + 1)] = 1;
   }
 
-  /**
-   * Converts Three.js world space (centered on X/Z) to voxel coordinates.
-   */
   worldToVoxel(wx: number, wy: number, wz: number): [number, number, number] {
     return [
       wx / VOXEL_SCALE + this.sizeX * 0.5,
@@ -205,9 +232,8 @@ export class VoxelWorld {
     dx: number,
     dy: number,
     dz: number,
-    maxDist = 260
+    maxDist = 520
   ): VoxelRaycastHit | null {
-    // Intersect ray with world AABB [0, sizeX] x [0, sizeY] x [0, sizeZ]
     let tMin = 0;
     let tMax = maxDist;
 
@@ -233,9 +259,9 @@ export class VoxelWorld {
     if (tMax < tMin || tMax < 0) return null;
 
     const startT = Math.max(0, tMin - 0.001);
-    let px = ox + dx * startT;
-    let py = oy + dy * startT;
-    let pz = oz + dz * startT;
+    const px = ox + dx * startT;
+    const py = oy + dy * startT;
+    const pz = oz + dz * startT;
 
     let x = Math.floor(px);
     let y = Math.floor(py);
@@ -249,19 +275,17 @@ export class VoxelWorld {
     const tDeltaY = stepY !== 0 ? Math.abs(1 / dy) : Infinity;
     const tDeltaZ = stepZ !== 0 ? Math.abs(1 / dz) : Infinity;
 
-    let tMaxX =
-      stepX > 0 ? (x + 1 - px) * tDeltaX : stepX < 0 ? (px - x) * tDeltaX : Infinity;
-    let tMaxY =
-      stepY > 0 ? (y + 1 - py) * tDeltaY : stepY < 0 ? (py - y) * tDeltaY : Infinity;
-    let tMaxZ =
-      stepZ > 0 ? (z + 1 - pz) * tDeltaZ : stepZ < 0 ? (pz - z) * tDeltaZ : Infinity;
+    let tMaxX = stepX > 0 ? (x + 1 - px) * tDeltaX : stepX < 0 ? (px - x) * tDeltaX : Infinity;
+    let tMaxY = stepY > 0 ? (y + 1 - py) * tDeltaY : stepY < 0 ? (py - y) * tDeltaY : Infinity;
+    let tMaxZ = stepZ > 0 ? (z + 1 - pz) * tDeltaZ : stepZ < 0 ? (pz - z) * tDeltaZ : Infinity;
 
     let normalX = 0;
     let normalY = 1;
     let normalZ = 0;
     let t = startT;
 
-    for (let i = 0; i < 420; i++) {
+    const maxSteps = this.sizeX + this.sizeZ + this.sizeY + 120;
+    for (let i = 0; i < maxSteps; i++) {
       if (this.inBounds(x, y, z)) {
         const mat = this.getFast(x, y, z);
         if (mat !== MaterialId.AIR) {
