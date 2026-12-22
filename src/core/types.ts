@@ -4,11 +4,15 @@ export type VolcanoPhase = 'DORMANT' | 'UNREST' | 'ERUPTING' | 'FLOWING' | 'QUIE
 
 export type SettlementStatus =
   | 'Stable'
+  | 'Growing'
   | 'Alert'
   | 'Evacuating'
+  | 'Displaced'
+  | 'Isolated'
+  | 'Struggling'
   | 'Recovering'
   | 'Relocated'
-  | 'Struggling'
+  | 'Declining'
   | 'Abandoned';
 
 export type JournalCause = 'player' | 'nature' | 'inhabitants';
@@ -38,6 +42,7 @@ export interface GameSettings {
   showToolHints: boolean;
   cameraTouchMode: 'interact' | 'camera';
   debugOverlay: boolean;
+  cinematicCamera: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -50,9 +55,32 @@ export const DEFAULT_SETTINGS: GameSettings = {
   showToolHints: true,
   cameraTouchMode: 'interact',
   debugOverlay: false,
+  cinematicCamera: false,
 };
 
-export type StructureKind = 'cottage' | 'storehouse' | 'barn' | 'bridge' | 'farm' | 'camp';
+export interface InteractionPoint {
+  x: number;
+  z: number;
+  kind: 'entrance' | 'loading' | 'work' | 'access';
+}
+
+export interface LocalInventory {
+  food: number;
+  wood: number;
+  stone: number;
+}
+
+export type CropStage = 'uncultivated' | 'planted' | 'growing' | 'mature' | 'damaged';
+
+export interface FarmData {
+  stage: CropStage;
+  growthProgress: number; // 0..1
+  yieldReady: number; // harvestable food units when mature
+  moisture: number; // 0..1
+  tendedBonus: number;
+}
+
+export type StructureKind = 'cottage' | 'storehouse' | 'barn' | 'bridge' | 'farm' | 'camp' | 'well';
 
 export type StructureState = 'intact' | 'damaged' | 'ruined' | 'under_construction';
 
@@ -79,15 +107,51 @@ export interface StructureData {
   woodRequired: number;
   stoneRequired: number;
   variant: number;
+  /** Physical local inventory (storehouses, barns, camps) */
+  inventory: LocalInventory;
+  /** Reserved outgoing withdrawals to prevent double-consumption */
+  reservedOut: LocalInventory;
+  /** Validated navigable perimeter interaction positions */
+  interactionPoints: InteractionPoint[];
+  /** Genuine agricultural lifecycle state for farms */
+  farm?: FarmData;
 }
+
+export interface SalvageDeposit {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  kind: 'wood' | 'stone' | 'food';
+  amount: number;
+  reservedBy: string | null;
+  sourceLabel: string;
+}
+
+export type ConstructionStage =
+  | 'proposed'
+  | 'site_prep'
+  | 'delivering'
+  | 'foundation'
+  | 'frame'
+  | 'roof'
+  | 'completed'
+  | 'suspended'
+  | 'abandoned';
 
 export interface ConstructionProject {
   id: string;
   structureId: string;
   name: string;
-  kind: 'camp' | 'cottage' | 'repair_structure' | 'repair_bridge';
+  kind: 'camp' | 'cottage' | 'storehouse' | 'farm' | 'repair_structure' | 'repair_bridge' | 'rebuild_bridge';
+  stage: ConstructionStage;
   x: number;
   z: number;
+  originX: number;
+  originY: number;
+  originZ: number;
+  width: number;
+  depth: number;
   woodRequired: number;
   stoneRequired: number;
   woodDelivered: number;
@@ -96,6 +160,16 @@ export interface ConstructionProject {
   workDone: number;
   assignedWorkerIds: string[];
   active: boolean;
+  communityRegionId: number;
+}
+
+export interface KnowledgeEntry {
+  key: string;
+  kind: 'water' | 'forest' | 'stone' | 'refuge' | 'crossing' | 'hazard';
+  x: number;
+  z: number;
+  discoveredTick: number;
+  discoveredBy: string;
 }
 
 export type VillagerRole = 'forager' | 'builder' | 'farmer' | 'scout';
@@ -115,11 +189,14 @@ export type VillagerActivity =
   | 'gathering_wood'
   | 'gathering_stone'
   | 'farming'
+  | 'planting'
+  | 'harvesting'
   | 'salvaging'
   | 'delivering'
+  | 'fetching_material'
   | 'building'
   | 'repairing'
-  | 'exploring'
+  | 'scouting'
   | 'regrouping'
   | 'socializing'
   | 'trapped';
@@ -145,14 +222,21 @@ export interface UtilityScoreEntry {
   action: VillagerActivity;
   score: number;
   reason: string;
+  status: 'chosen' | 'available' | 'rejected' | 'unreachable';
 }
 
 export interface FailedTargetMemory {
   key: string;
   x: number;
   z: number;
+  reason: string;
   untilTick: number;
   navRevision: number;
+}
+
+export interface VillagerHistoryNote {
+  day: number;
+  text: string;
 }
 
 export interface VillagerData {
@@ -160,10 +244,18 @@ export interface VillagerData {
   name: string;
   role: VillagerRole;
   status: VillagerHealthStatus;
-  x: number; // voxel coordinates (float)
+  x: number;
   y: number;
   z: number;
-  facing: number; // current smooth facing radians
+  /** Previous simulation-tick position for smooth high-FPS render interpolation */
+  prevX: number;
+  prevY: number;
+  prevZ: number;
+  /** Physical controller vertical state */
+  vy: number;
+  grounded: boolean;
+  inWaterDepth: number;
+  facing: number;
   targetFacing: number;
   speed: number;
   hunger: number; // 0 = full, 100 = starving
@@ -171,18 +263,27 @@ export interface VillagerData {
   energy: number; // 0 = exhausted, 100 = rested
   health: number; // 0..100
   fear: number; // 0..100
+  injured: boolean;
   homeId: string | null;
-  carryingKind: 'none' | 'wood' | 'stone' | 'food' | 'water';
+  carryingKind: 'none' | 'wood' | 'stone' | 'food';
   carryingAmount: number;
+  /** Reserved withdrawal source (if fetching food/material from a storehouse) */
+  reservedStoreId: string | null;
+  reservedStoreKind: 'none' | 'wood' | 'stone' | 'food';
+  reservedStoreAmount: number;
   activity: VillagerActivity;
   actionPhase: ActionPhase;
+  activeToolVisual: 'none' | 'hoe' | 'axe' | 'hammer' | 'pick';
   goalLabel: string;
   reasonLabel: string;
   destinationLabel: string;
+  targetKey: string | null;
   targetX: number;
   targetZ: number;
   targetStructureId: string | null;
   targetProjectId: string | null;
+  targetDepositId: string | null;
+  socialPartnerId: string | null;
   reservedResourceKey: string | null;
   path: Array<{ x: number; z: number }>;
   pathIndex: number;
@@ -190,6 +291,7 @@ export interface VillagerData {
   actionTimer: number;
   actionDuration: number;
   decisionCooldown: number;
+  reconsiderTimer: number;
   commitmentUntilTick: number;
   startleTimer: number;
   stuckTicks: number;
@@ -199,12 +301,16 @@ export interface VillagerData {
   curiosity: number; // 0..1
   diligence: number; // 0..1
   sociability: number; // 0..1
+  adaptability: number; // 0..1
+  cooperation: number; // 0..1
   animPhase: number;
   appearance: VillagerAppearance;
   lastHeardDangerTick: number;
   failedTargets: FailedTargetMemory[];
   lastUtilityScores: UtilityScoreEntry[];
   candidatePoints?: Array<{ x: number; z: number; accepted: boolean }>;
+  friendIds: string[];
+  history: VillagerHistoryNote[];
 }
 
 export type WildlifeSpecies = 'rabbit' | 'bird';
@@ -215,16 +321,21 @@ export interface WildlifeData {
   x: number;
   y: number;
   z: number;
+  prevX: number;
+  prevY: number;
+  prevZ: number;
   facing: number;
   vx: number;
   vz: number;
-  state: 'idle' | 'move' | 'flee' | 'graze';
+  vy: number;
+  state: 'idle' | 'move' | 'flee' | 'graze' | 'fly';
   timer: number;
   color: string;
   animPhase: number;
   alive: boolean;
 }
 
+/** Derived aggregate view of physical local inventories across reachable/intact storage */
 export interface VillageStocks {
   food: number;
   wood: number;
@@ -234,7 +345,7 @@ export interface VillageStocks {
 }
 
 export interface SelectionTarget {
-  kind: 'villager' | 'structure' | 'terrain' | 'wildlife';
+  kind: 'villager' | 'structure' | 'terrain' | 'wildlife' | 'deposit';
   id?: string;
   x: number;
   y: number;
@@ -256,6 +367,7 @@ export interface SimSummary {
   timeString: string;
   paused: boolean;
   speed: number;
+  effectiveSpeed: number;
   volcano: VolcanoStatusSummary;
   populationAlive: number;
   populationInitial: number;
@@ -265,11 +377,14 @@ export interface SimSummary {
   intactBuildings: number;
   totalBuildings: number;
   activeProjects: number;
+  communityCount: number;
   settlementStatus: SettlementStatus;
   stocks: VillageStocks;
   weather: 'Clear' | 'Overcast' | 'Raining' | 'Ashfall';
   activeDebrisCount: number;
   quakeCooldown: number;
   fps: number;
+  frameTimeMsP95: number;
+  simTickMs: number;
   worldDims: { x: number; z: number; y: number };
 }

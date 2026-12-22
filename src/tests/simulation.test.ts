@@ -164,8 +164,28 @@ describe('survivoors square world & core simulation', () => {
     for (let i = 0; i < 800; i++) {
       engine.stepFixed(FIXED_DT);
     }
+    const status = engine.civ.getSettlementStatus(engine.volcano);
+    if (status !== 'Stable') {
+      const regions = new Map<number, string[]>();
+      for (const v of engine.civ.villagers) {
+        const r = engine.civ.nav.getRegionAtVoxel(v.x, v.z);
+        const list = regions.get(r) ?? [];
+        list.push(`${v.name}@(${v.x.toFixed(1)},${v.z.toFixed(1)})[${v.activity}]`);
+        regions.set(r, list);
+      }
+      console.log('NON-STABLE REGIONS:', Object.fromEntries(regions));
+      const [nx, nz] = engine.civ.nav.toNav(101, 113);
+      for (let dz = -2; dz <= 2; dz++) {
+        let row = '';
+        for (let dx = -2; dx <= 2; dx++) {
+          const idx = (nz + dz) * engine.civ.nav.width + (nx + dx);
+          row += `${engine.civ.nav.walkable[idx]}:${engine.civ.nav.elevation[idx]}:r${engine.civ.nav.regionId[idx]}:b${engine.civ.nav.isBridgeCell[idx]} `;
+        }
+        console.log(`row ${nz + dz}:`, row);
+      }
+    }
     expect(engine.civ.getLivingCount()).toBe(32);
-    expect(engine.civ.getSettlementStatus(engine.volcano)).toBe('Stable');
+    expect(status).toBe('Stable');
   });
 
   it('clock respects pause, speed scaling, and clamps runaway deltas', () => {

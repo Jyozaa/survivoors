@@ -67,7 +67,7 @@ export class GameController {
     });
 
     // Initial HUD snapshot & save slot check
-    useGameStore.getState().setSummary(this.engine.getSummary(60));
+    useGameStore.getState().setSummary(this.engine.getSummary(60, 16.6));
     useGameStore.getState().setJournal(this.engine.journal.getEntries(), false);
     useGameStore.getState().setReady(true);
     void getSaveMeta().then((meta) => useGameStore.getState().setSaveMeta(meta));
@@ -172,13 +172,13 @@ export class GameController {
     const state = useGameStore.getState();
     const radius = this.getActiveToolRadius();
     this.scene.updateBrushPreview(state.activeTool, radius, this.hover, this.engine);
-    this.scene.renderFrame(realDt, this.engine, state.selection, state.settings);
+    this.scene.renderFrame(realDt, this.engine, state.selection, state.settings, state.observationMode);
 
     // 4. Push throttled HUD summary (~8 Hz, never per-voxel)
     this.summaryAccum += realDt;
     if (this.summaryAccum >= 0.12) {
       this.summaryAccum = 0;
-      const summary = this.engine.getSummary(this.scene.currentFps);
+      const summary = this.engine.getSummary(this.scene.currentFps, this.scene.currentFrameTimeMsP95);
       state.setSummary(summary);
 
       // Clear follow state if followed villager is no longer alive
@@ -211,7 +211,7 @@ export class GameController {
     this.audio.playUiTap();
     this.engine.setPaused(paused);
     if (paused) this.stopActiveToolDrag();
-    useGameStore.getState().setSummary(this.engine.getSummary(this.scene.currentFps));
+    useGameStore.getState().setSummary(this.engine.getSummary(this.scene.currentFps, this.scene.currentFrameTimeMsP95));
   }
 
   togglePause(): void {
@@ -223,7 +223,7 @@ export class GameController {
     this.audio.playUiTap();
     this.engine.setSpeed(speed);
     if (this.engine.paused) this.engine.setPaused(false);
-    useGameStore.getState().setSummary(this.engine.getSummary(this.scene.currentFps));
+    useGameStore.getState().setSummary(this.engine.getSummary(this.scene.currentFps, this.scene.currentFrameTimeMsP95));
   }
 
   triggerVolcanoFromUI(): void {
@@ -291,7 +291,7 @@ export class GameController {
     useGameStore.getState().setFollowingVillagerId(null);
     useGameStore.getState().setSelection(null);
     useGameStore.getState().setJournal(this.engine.journal.getEntries(), false);
-    useGameStore.getState().setSummary(this.engine.getSummary(this.scene.currentFps));
+    useGameStore.getState().setSummary(this.engine.getSummary(this.scene.currentFps, this.scene.currentFrameTimeMsP95));
     this.notify('World restored', `Loaded Day ${this.engine.day} snapshot.`);
   }
 
@@ -305,7 +305,7 @@ export class GameController {
     useGameStore.getState().setSelection(null);
     useGameStore.getState().setFollowingVillagerId(null);
     useGameStore.getState().setJournal(this.engine.journal.getEntries(), false);
-    useGameStore.getState().setSummary(this.engine.getSummary(this.scene.currentFps));
+    useGameStore.getState().setSummary(this.engine.getSummary(this.scene.currentFps, this.scene.currentFrameTimeMsP95));
     useGameStore.getState().setResetConfirmOpen(false);
     this.notify('Sleeping Mountain reset', 'World restored to Day 1 baseline.');
   }

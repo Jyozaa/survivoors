@@ -688,6 +688,12 @@ input:focus-visible {
   border-bottom: none;
 }
 
+.setting-row input[type='range'],
+.setting-row input[type='checkbox'] {
+  accent-color: var(--accent-gold);
+  cursor: pointer;
+}
+
 .segmented {
   display: inline-flex;
   border: 1px solid var(--border);
@@ -752,6 +758,10 @@ input:focus-visible {
 @media (max-width: 1180px) {
   .hint-bar {
     display: none;
+  }
+  .bottom-right {
+    bottom: 86px;
+    right: 16px;
   }
 }
 

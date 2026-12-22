@@ -3,10 +3,11 @@ import type { WorldSavePayload } from '@/simulation/SimulationEngine';
 
 const DB_NAME = 'survivoors_storage_v1';
 const STORE_NAME = 'saves';
-const SAVE_KEY = 'sleeping_mountain_slot_v2';
+const SAVE_KEY = 'sleeping_mountain_slot_v3';
+const LEGACY_V2_KEY = 'sleeping_mountain_slot_v2';
 const LEGACY_SAVE_KEY = 'sleeping_mountain_slot_1';
 const SETTINGS_KEY = 'survivoors_settings_v1';
-const FALLBACK_SAVE_KEY = 'survivoors_save_fallback_v2';
+const FALLBACK_SAVE_KEY = 'survivoors_save_fallback_v3';
 
 export interface SaveMetaInfo {
   exists: boolean;
@@ -74,7 +75,17 @@ export async function loadWorldSnapshot(): Promise<
         db.close();
         return { ok: true, payload: result as WorldSavePayload };
       }
-      // Check if a preserved legacy v1 save exists so we can inform the player honestly without deleting it
+      // Check preserved legacy v2/v1 saves without ever deleting them
+      const legacyV2 = await new Promise<unknown>((resolve) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).get(LEGACY_V2_KEY);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      });
+      if (legacyV2) {
+        db.close();
+        return { ok: true, payload: legacyV2 as WorldSavePayload };
+      }
       const legacy = await new Promise<unknown>((resolve) => {
         const tx = db.transaction(STORE_NAME, 'readonly');
         const req = tx.objectStore(STORE_NAME).get(LEGACY_SAVE_KEY);

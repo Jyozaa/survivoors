@@ -59,6 +59,7 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
             <div className="inspector-sub">
               {v.status === 'deceased' ? 'Lost' : home ? home.name : 'Unsheltered'} •{' '}
               {v.actionPhase.charAt(0).toUpperCase() + v.actionPhase.slice(1)}
+              {v.injured ? ' • Injured' : ''}
             </div>
           </div>
           <div style={{ display: 'flex', gap: 4 }}>
@@ -114,6 +115,19 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
               </div>
             )}
 
+            {v.history && v.history.length > 0 && (
+              <div style={{ marginTop: 8, paddingTop: 7, borderTop: '1px solid var(--border)' }}>
+                <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 3, textTransform: 'uppercase' }}>
+                  Personal History
+                </div>
+                {v.history.slice(-3).reverse().map((h, i) => (
+                  <div key={`${h.day}-${i}`} style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.35 }}>
+                    Day {h.day}: {h.text}
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* Toggleable AI / Navigation Debug Breakdown */}
             {debugOverlay && (
               <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
@@ -126,12 +140,28 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
                 {v.lastUtilityScores.length > 0 && (
                   <div style={{ marginTop: 4 }}>
                     <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 3, textTransform: 'uppercase' }}>
-                      Top Utility Scores
+                      Utility Evaluation
                     </div>
-                    {v.lastUtilityScores.slice(0, 4).map((u, idx) => (
+                    {v.lastUtilityScores.slice(0, 5).map((u, idx) => (
                       <div key={`${u.action}-${idx}`} className="inspector-kv" style={{ fontSize: 11, padding: '1px 0' }}>
-                        <span>{u.action}</span>
-                        <strong>{u.score.toFixed(2)}</strong>
+                        <span>
+                          {u.action}
+                          {u.status === 'rejected' || u.status === 'unreachable'
+                            ? ` (${u.reason || u.status})`
+                            : ''}
+                        </span>
+                        <strong
+                          style={{
+                            color:
+                              u.status === 'chosen'
+                                ? 'var(--accent-gold)'
+                                : u.status === 'unreachable'
+                                  ? 'var(--accent-lava)'
+                                  : undefined,
+                          }}
+                        >
+                          {u.score.toFixed(2)}
+                        </strong>
                       </div>
                     ))}
                   </div>
@@ -207,12 +237,45 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
             <strong>{s.state === 'ruined' ? 0 : s.shelterCapacity}</strong>
           </div>
         )}
+        {(s.kind === 'storehouse' ||
+          s.kind === 'barn' ||
+          s.kind === 'camp' ||
+          s.inventory.food + s.inventory.wood + s.inventory.stone > 0) && (
+          <div className="inspector-kv">
+            <span>Local Inventory</span>
+            <strong>
+              {Math.floor(s.inventory.food)}F • {Math.floor(s.inventory.wood)}W • {Math.floor(s.inventory.stone)}S
+            </strong>
+          </div>
+        )}
+        {s.farm && (
+          <>
+            <div className="inspector-kv">
+              <span>Crop Stage</span>
+              <strong>
+                {s.farm.stage.charAt(0).toUpperCase() + s.farm.stage.slice(1)} ({Math.round(s.farm.growthProgress * 100)}%)
+              </strong>
+            </div>
+            {s.farm.stage === 'mature' && (
+              <div className="inspector-kv">
+                <span>Harvest Ready</span>
+                <strong>{Math.round(s.farm.yieldReady)} food</strong>
+              </div>
+            )}
+          </>
+        )}
         <div className="inspector-kv">
           <span>Structure Voxels</span>
           <strong>
             {s.currentVoxels} / {s.initialVoxels}
           </strong>
         </div>
+        {debugOverlay && (
+          <div className="inspector-kv">
+            <span>Interaction Points</span>
+            <strong>{s.interactionPoints.length}</strong>
+          </div>
+        )}
       </aside>
     );
   }

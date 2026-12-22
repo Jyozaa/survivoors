@@ -180,7 +180,8 @@ describe('survivoors utility AI, action lifecycle & navigation regressions', () 
         }
       }
     }
-    for (let i = 0; i < 360; i++) rec.stepFixed(FIXED_DT);
+    // Run 1200 ticks (60s) so villagers genuinely stake, fetch wood+stone, deliver, and construct real foundation/frame voxels
+    for (let i = 0; i < 1200; i++) rec.stepFixed(FIXED_DT);
     expect(rec.civ.projects.length).toBeGreaterThan(0);
     const camp = rec.civ.structures.find((s) => s.kind === 'camp');
     expect(camp).toBeDefined();

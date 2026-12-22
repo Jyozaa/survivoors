@@ -46,6 +46,8 @@ export class FluidHeatSystem {
 
   private lastTerrainVersion = -1;
   private dirtyGroundBoxes: Array<{ minX: number; minZ: number; maxX: number; maxZ: number }> = [];
+  /** Monotonic revision incremented only when fluid surfaces actually change (avoids per-frame mesh rebuilds!) */
+  fluidRevision = 1;
 
   constructor() {
     const n = this.cellCount;
@@ -91,6 +93,7 @@ export class FluidHeatSystem {
     this.totalSolidifiedLavaVoxels = 0;
     this.riverDiversionLogged = false;
     this.syncGroundHeight(world, true);
+    this.fluidRevision++;
 
     // Seed initial shoreline wetness
     for (let i = 0; i < this.cellCount; i++) {
@@ -250,6 +253,7 @@ export class FluidHeatSystem {
       this.lavaTemp[idx] = Math.min(1, (cur * this.lavaTemp[idx] + amount * temp) / next);
       this.lavaDepth[idx] = next;
       this.heatField[idx] = Math.max(this.heatField[idx], temp);
+      this.fluidRevision++;
     }
   }
 
@@ -335,8 +339,11 @@ export class FluidHeatSystem {
         }
       }
 
+      let maxWaterChange = 0;
       for (let i = 0; i < this.cellCount; i++) {
-        let next = this.waterDepth[i] + this.waterDelta[i];
+        const delta = this.waterDelta[i];
+        if (Math.abs(delta) > maxWaterChange) maxWaterChange = Math.abs(delta);
+        let next = this.waterDepth[i] + delta;
         if (!Number.isFinite(next) || next < 0.0005) {
           next = 0;
         } else {
@@ -349,6 +356,9 @@ export class FluidHeatSystem {
         }
         this.waterDepth[i] = next;
       }
+      if (maxWaterChange > 0.0012) {
+        this.fluidRevision++;
+      }
     }
 
     // 3. Conservative Lava Flux, Water-Lava Quenching, Cooling & Permanent Deposition
@@ -358,6 +368,9 @@ export class FluidHeatSystem {
         anyLava = true;
         break;
       }
+    }
+    if (anyLava) {
+      this.fluidRevision++;
     }
 
     let cooledThisTick = 0;

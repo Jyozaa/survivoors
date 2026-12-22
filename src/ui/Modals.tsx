@@ -157,6 +157,16 @@ export const Modals: React.FC<Props> = ({ controller }) => {
             </div>
 
             <div className="setting-row">
+              <label htmlFor="chk-cinematic">Cinematic Observation Camera</label>
+              <input
+                id="chk-cinematic"
+                type="checkbox"
+                checked={settings.cinematicCamera}
+                onChange={(e) => updateSettings({ cinematicCamera: e.target.checked })}
+              />
+            </div>
+
+            <div className="setting-row">
               <label htmlFor="chk-debug">AI & Navigation Debug (D)</label>
               <input
                 id="chk-debug"
@@ -183,8 +193,16 @@ export const Modals: React.FC<Props> = ({ controller }) => {
                   </strong>
                 </div>
                 <div className="inspector-kv">
-                  <span>Frame Rate</span>
-                  <strong>{summary.fps} FPS</strong>
+                  <span>Frame Rate / P95</span>
+                  <strong>
+                    {summary.fps} FPS • {summary.frameTimeMsP95.toFixed(1)} ms
+                  </strong>
+                </div>
+                <div className="inspector-kv">
+                  <span>Sim Tick / Eff. Speed</span>
+                  <strong>
+                    {summary.simTickMs.toFixed(2)} ms • {summary.effectiveSpeed.toFixed(1)}×
+                  </strong>
                 </div>
                 <div className="inspector-kv">
                   <span>Active Debris</span>
@@ -194,6 +212,12 @@ export const Modals: React.FC<Props> = ({ controller }) => {
                   <span>Intact Shelters</span>
                   <strong>
                     {summary.intactBuildings} / {summary.totalBuildings}
+                  </strong>
+                </div>
+                <div className="inspector-kv">
+                  <span>Communities / Projects</span>
+                  <strong>
+                    {summary.communityCount} • {summary.activeProjects}
                   </strong>
                 </div>
                 <div className="inspector-kv">

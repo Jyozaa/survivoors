@@ -1,3 +1,4 @@
+import type { InteractionPoint, StructureData } from '@/core/types';
 import type { FluidHeatSystem } from '@/simulation/fluids';
 import { MaterialId } from '@/world/materials';
 import { VoxelWorld } from '@/world/VoxelWorld';
@@ -34,10 +35,11 @@ export interface SafeSiteCandidate {
   elevation: number;
   nearWater: boolean;
   regionId: number;
+  predictedRisk: number;
 }
 
 /**
- * Lightweight 2D spatial hash for O(1) nearby villager queries as population scales.
+ * Lightweight 2D spatial hash for O(1) nearby villager queries.
  */
 export class SpatialHash<T extends { x: number; z: number }> {
   private buckets = new Map<number, T[]>();
@@ -96,22 +98,31 @@ export class SpatialHash<T extends { x: number; z: number }> {
 /**
  * Dynamic, scalable grid navigation system derived directly from VoxelWorld & FluidHeatSystem.
  *
- * Features:
- * - Dynamic dimensions derived from world.sizeX / NAV_CELL x world.sizeZ / NAV_CELL (96x96 for 192x192).
- * - Dirty-region incremental updates + monotonic navRevision counter.
- * - Strict bridge continuity (requires >= 2 bridge deck voxels per cell, not a single stray plank).
- * - Connected-component region IDs for O(1) reachability filtering across rivers/islands.
- * - Admissible A* with diagonal corner-cutting prevention and adaptive distance-scaled search budgets.
- * - Terrain-validated continuous movement stepping so local avoidance never pushes agents into walls/lava/water.
+ * Key guarantees:
+ * - STRICT separation of `staticWalkable` (geometry/buildings/bridges) and `dynamicBlocked` (floods/lava)
+ *   so drained floodwater or cooled lava ALWAYS restores walkability cleanly!
+ * - Explicit bridge continuity checks: disconnected planks cannot form phantom crossings.
+ * - Predictive downhill hazard field (`predictedHazard`) warns evacuees away from valleys below active lava.
+ * - Explicit perimeter interaction points for structures so blocked building centers never break reachability.
+ * - O(1) connected-component region IDs + admissible binary-heap A* with diagonal corner-cutting prevention.
  */
 export class NavGrid {
   width = 96;
   height = 96;
   readonly cellSize = NAV_CELL;
 
+  /** Pure terrain/building/bridge walkability independent of temporary water/lava */
+  staticWalkable = new Uint8Array(96 * 96);
+  /** Temporary fluid/lava obstruction mask (1 = blocked by deep water or molten lava) */
+  dynamicBlocked = new Uint8Array(96 * 96);
+  /** Effective final walkability = staticWalkable && !dynamicBlocked */
   walkable = new Uint8Array(96 * 96);
+
   elevation = new Uint8Array(96 * 96);
   hazard = new Float32Array(96 * 96);
+  /** Predictive downhill risk from active lava/crater flow gradients */
+  predictedHazard = new Float32Array(96 * 96);
+  staticCost = new Float32Array(96 * 96);
   cost = new Float32Array(96 * 96);
   hasWaterAccess = new Uint8Array(96 * 96);
   isBridgeCell = new Uint8Array(96 * 96);
@@ -119,12 +130,13 @@ export class NavGrid {
 
   navRevision = 0;
   private lastSyncTerrainVersion = -1;
+  private lastFluidRevision = -1;
   private hazardSyncTick = 0;
   private regionsDirty = true;
   private lastRegionRebuildTick = -999;
   private dirtyBoxes: Array<{ minNx: number; minNz: number; maxNx: number; maxNz: number }> = [];
 
-  // Reusable A* typed buffers (zero per-search GC churn)
+  // Reusable A* typed buffers
   private gScore = new Float32Array(96 * 96);
   private parent = new Int32Array(96 * 96);
   private closed = new Uint8Array(96 * 96);
@@ -139,9 +151,13 @@ export class NavGrid {
     this.width = w;
     this.height = h;
     const n = w * h;
+    this.staticWalkable = new Uint8Array(n);
+    this.dynamicBlocked = new Uint8Array(n);
     this.walkable = new Uint8Array(n);
     this.elevation = new Uint8Array(n);
     this.hazard = new Float32Array(n);
+    this.predictedHazard = new Float32Array(n);
+    this.staticCost = new Float32Array(n);
     this.cost = new Float32Array(n);
     this.hasWaterAccess = new Uint8Array(n);
     this.isBridgeCell = new Uint8Array(n);
@@ -176,40 +192,51 @@ export class NavGrid {
     this.hazardSyncTick++;
 
     const terrainChanged = force || world.terrainVersion !== this.lastSyncTerrainVersion;
-    const periodicHazard = this.hazardSyncTick % 5 === 0;
+    const fluidsChanged = fluids.fluidRevision !== this.lastFluidRevision;
+    const periodicDynamic = this.hazardSyncTick % 4 === 0;
 
     if (force) {
       this.dirtyBoxes.length = 0;
-      this.updateCells(world, fluids, 0, 0, this.width - 1, this.height - 1);
+      this.updateStaticAndDynamic(world, fluids, 0, 0, this.width - 1, this.height - 1);
+      this.validateBridgeContinuity(0, 0, this.width - 1, this.height - 1);
       this.lastSyncTerrainVersion = world.terrainVersion;
+      this.lastFluidRevision = fluids.fluidRevision;
       this.regionsDirty = true;
       this.navRevision++;
     } else if (this.dirtyBoxes.length > 0) {
       for (const box of this.dirtyBoxes) {
-        this.updateCells(world, fluids, box.minNx, box.minNz, box.maxNx, box.maxNz);
+        this.updateStaticAndDynamic(world, fluids, box.minNx, box.minNz, box.maxNx, box.maxNz);
+        this.validateBridgeContinuity(box.minNx, box.minNz, box.maxNx, box.maxNz);
       }
       this.dirtyBoxes.length = 0;
       this.lastSyncTerrainVersion = world.terrainVersion;
+      this.lastFluidRevision = fluids.fluidRevision;
       this.regionsDirty = true;
       this.navRevision++;
     } else if (terrainChanged) {
-      this.updateCells(world, fluids, 0, 0, this.width - 1, this.height - 1);
+      this.updateStaticAndDynamic(world, fluids, 0, 0, this.width - 1, this.height - 1);
+      this.validateBridgeContinuity(0, 0, this.width - 1, this.height - 1);
       this.lastSyncTerrainVersion = world.terrainVersion;
+      this.lastFluidRevision = fluids.fluidRevision;
       this.regionsDirty = true;
       this.navRevision++;
-    } else if (periodicHazard) {
-      // Fast hazard & water-access update pass without recomputing static geometry
-      this.updateHazardsAndWater(world, fluids);
+    } else if (fluidsChanged || periodicDynamic) {
+      this.updateDynamicFluidsAndHazards(world, fluids);
+      this.lastFluidRevision = fluids.fluidRevision;
     }
 
-    if (this.regionsDirty && (force || this.hazardSyncTick - this.lastRegionRebuildTick >= 10)) {
+    if (this.hazardSyncTick % 8 === 0 || force) {
+      this.updatePredictiveHazardField(fluids);
+    }
+
+    if (this.regionsDirty && (force || this.hazardSyncTick - this.lastRegionRebuildTick >= 6)) {
       this.rebuildConnectedComponents();
       this.regionsDirty = false;
       this.lastRegionRebuildTick = this.hazardSyncTick;
     }
   }
 
-  private updateCells(
+  private updateStaticAndDynamic(
     world: VoxelWorld,
     fluids: FluidHeatSystem,
     minNx: number,
@@ -225,8 +252,10 @@ export class NavGrid {
         const vz = nz * cs + 1;
 
         let bridgeDeckCount = 0;
-        let bridgeY = 0;
+        let bridgeMinY = 64;
+        let bridgeMaxY = 0;
         let maxWater = 0;
+        let maxWaterSurface = 0;
         let maxLava = 0;
         let maxHeat = 0;
         let minGround = 64;
@@ -242,9 +271,13 @@ export class NavGrid {
             if (cx >= world.sizeX || cz >= world.sizeZ) continue;
             const cIdx = cz * world.sizeX + cx;
             const gy = fluids.groundY[cIdx];
+            const wd = fluids.waterDepth[cIdx];
             minGround = Math.min(minGround, gy);
             maxGround = Math.max(maxGround, gy);
-            maxWater = Math.max(maxWater, fluids.waterDepth[cIdx]);
+            maxWater = Math.max(maxWater, wd);
+            if (wd > 0.05) {
+              maxWaterSurface = Math.max(maxWaterSurface, gy + wd);
+            }
             maxLava = Math.max(maxLava, fluids.lavaDepth[cIdx]);
             maxHeat = Math.max(maxHeat, fluids.heatField[cIdx]);
 
@@ -252,8 +285,12 @@ export class NavGrid {
             if (topY > 0) {
               const topMat = world.getFast(cx, topY - 1, cz);
               if (topMat === MaterialId.BRIDGE_WOOD) {
+                // Ignore decorative 1-voxel railing post stacked atop bridge deck
+                const isRailing = topY >= 2 && world.getFast(cx, topY - 2, cz) === MaterialId.BRIDGE_WOOD;
+                const deckY = isRailing ? topY - 1 : topY;
                 bridgeDeckCount++;
-                bridgeY = Math.max(bridgeY, topY);
+                bridgeMinY = Math.min(bridgeMinY, deckY);
+                bridgeMaxY = Math.max(bridgeMaxY, deckY);
               } else if (topMat === MaterialId.PATH) {
                 hasPath = true;
               } else if (topMat === MaterialId.RUBBLE) {
@@ -263,11 +300,11 @@ export class NavGrid {
                 topMat === MaterialId.BUILDING_STONE ||
                 topMat === MaterialId.TIMBER
               ) {
-                // Check if bridge deck exists directly under a timber railing or if this is a solid wall
                 const below = topY >= 2 ? world.getFast(cx, topY - 2, cz) : MaterialId.AIR;
                 if (below === MaterialId.BRIDGE_WOOD) {
                   bridgeDeckCount++;
-                  bridgeY = Math.max(bridgeY, topY - 1);
+                  bridgeMinY = Math.min(bridgeMinY, topY - 1);
+                  bridgeMaxY = Math.max(bridgeMaxY, topY - 1);
                 } else {
                   buildingWallCount++;
                 }
@@ -276,83 +313,188 @@ export class NavGrid {
           }
         }
 
-        // Strict bridge continuity: requires >= 2 intact deck voxels in the 2x2 cell
-        // and not deeply submerged under floodwater
-        const isBridge = bridgeDeckCount >= 2 && maxWater < 3.2;
+        // Candidate bridge cell requires >= 2 continuous deck voxels at consistent deck elevation
+        const isBridge = bridgeDeckCount >= 2 && bridgeMaxY - bridgeMinY <= 2;
         this.isBridgeCell[idx] = isBridge ? 1 : 0;
 
-        const elev = isBridge ? bridgeY : Math.round((minGround + maxGround) * 0.5);
+        const elev = isBridge ? bridgeMinY : Math.round((minGround + maxGround) * 0.5);
         this.elevation[idx] = elev;
+
+        // 1. Static terrain walkability (independent of floodwater/lava!)
+        // Keep a 2-cell inset from island edges so every A* waypoint center (5..187)
+        // lies strictly inside validateContinuousStep's playable bounds (2.5..188.5).
+        let staticOk = true;
+        if (nx <= 1 || nx >= this.width - 2 || nz <= 1 || nz >= this.height - 2) {
+          staticOk = false;
+        } else if (elev < 4 || elev > world.sizeY - 6) {
+          staticOk = false;
+        } else if (!isBridge && maxGround - minGround > 3) {
+          staticOk = false;
+        } else if (!isBridge && buildingWallCount >= 2) {
+          staticOk = false;
+        }
+        this.staticWalkable[idx] = staticOk ? 1 : 0;
+
+        // 2. Dynamic fluid/lava obstruction (reversible when water drains or lava solidifies!)
+        // A bridge is only flooded when actual water surface rises onto the deck, NOT when a deep river flows beneath it!
+        const bridgeFlooded = isBridge && maxWater > 0.3 && maxWaterSurface >= elev - 0.35;
+        const dynBlocked = maxLava > 0.14 || (!isBridge && maxWater > 0.68) || bridgeFlooded;
+        this.dynamicBlocked[idx] = dynBlocked ? 1 : 0;
+
+        // 3. Final effective walkability
+        const finalOk = staticOk && !dynBlocked;
+        this.walkable[idx] = finalOk ? 1 : 0;
 
         const haz = Math.min(1, maxLava * 2.2 + maxHeat * 1.25);
         this.hazard[idx] = haz;
 
-        let ok = true;
-        if (nx <= 0 || nx >= this.width - 1 || nz <= 0 || nz >= this.height - 1) {
-          ok = false; // Keep inside floating island edge
-        } else if (elev < 4 || elev > world.sizeY - 6) {
-          ok = false;
-        } else if (!isBridge && maxWater > 0.68) {
-          ok = false; // Deep water impassable without intact bridge!
-        } else if (!isBridge && maxGround - minGround > 3) {
-          ok = false; // Sheer vertical cliff inside cell
-        } else if (!isBridge && buildingWallCount >= 2) {
-          ok = false; // Solid building footprint
-        } else if (maxLava > 0.14) {
-          ok = false; // Active molten lava is strictly impassable
-        }
+        let baseCost = 1.0;
+        if (isBridge) baseCost = 0.80;
+        else if (hasPath) baseCost = 0.75;
+        else if (hasRubble) baseCost = 1.85;
+        this.staticCost[idx] = baseCost;
+        this.cost[idx] = !isBridge && maxWater > 0.16 ? Math.max(baseCost, 1.8 + maxWater * 1.6) : baseCost;
 
-        this.walkable[idx] = ok ? 1 : 0;
-
-        let moveCost = 1.0;
-        if (isBridge) moveCost = 0.80;
-        else if (hasPath) moveCost = 0.75;
-        else if (hasRubble) moveCost = 1.85;
-        else if (maxWater > 0.18) moveCost = 2.35;
-        this.cost[idx] = moveCost;
-
-        this.hasWaterAccess[idx] = ok && haz < 0.22 && maxLava < 0.01 ? this.checkAdjacentDrinkableWater(world, fluids, vx, vz) : 0;
+        this.hasWaterAccess[idx] =
+          finalOk && haz < 0.22 && maxLava < 0.01
+            ? this.checkAdjacentDrinkableWater(world, fluids, vx, vz)
+            : 0;
       }
     }
   }
 
-  private updateHazardsAndWater(world: VoxelWorld, fluids: FluidHeatSystem): void {
+  /**
+   * Ensures disconnected bridge islands/splinters cannot grant phantom walkability:
+   * a bridge cell must have at least 2 walkable neighbors (cardinal or diagonal) within step height.
+   */
+  private validateBridgeContinuity(minNx: number, minNz: number, maxNx: number, maxNz: number): void {
+    const x0 = Math.max(1, minNx);
+    const z0 = Math.max(1, minNz);
+    const x1 = Math.min(this.width - 2, maxNx);
+    const z1 = Math.min(this.height - 2, maxNz);
+
+    for (let pass = 0; pass < 2; pass++) {
+      for (let nz = z0; nz <= z1; nz++) {
+        for (let nx = x0; nx <= x1; nx++) {
+          const idx = nz * this.width + nx;
+          if (!this.isBridgeCell[idx] || !this.walkable[idx]) continue;
+          const elev = this.elevation[idx];
+          let connectedSides = 0;
+          for (let dz = -1; dz <= 1; dz++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dz === 0) continue;
+              const ni = (nz + dz) * this.width + (nx + dx);
+              if (this.walkable[ni] && Math.abs(this.elevation[ni] - elev) <= MAX_STEP_HEIGHT) {
+                connectedSides++;
+              }
+            }
+          }
+          if (connectedSides < 2) {
+            this.isBridgeCell[idx] = 0;
+            this.staticWalkable[idx] = 0;
+            this.walkable[idx] = 0;
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Dynamic-only update for water depth, lava, and heat.
+   * Restores `walkable = 1` automatically whenever temporary floodwater drains or lava clears!
+   */
+  private updateDynamicFluidsAndHazards(world: VoxelWorld, fluids: FluidHeatSystem): void {
     const cs = this.cellSize;
     let walkabilityChanged = false;
+
     for (let nz = 1; nz < this.height - 1; nz++) {
       for (let nx = 1; nx < this.width - 1; nx++) {
         const idx = nz * this.width + nx;
         let maxWater = 0;
+        let maxWaterSurface = 0;
         let maxLava = 0;
         let maxHeat = 0;
         for (let dz = 0; dz < cs; dz++) {
           for (let dx = 0; dx < cs; dx++) {
             const cIdx = (nz * cs + dz) * world.sizeX + (nx * cs + dx);
-            maxWater = Math.max(maxWater, fluids.waterDepth[cIdx]);
+            const wd = fluids.waterDepth[cIdx];
+            maxWater = Math.max(maxWater, wd);
+            if (wd > 0.05) {
+              maxWaterSurface = Math.max(maxWaterSurface, fluids.groundY[cIdx] + wd);
+            }
             maxLava = Math.max(maxLava, fluids.lavaDepth[cIdx]);
             maxHeat = Math.max(maxHeat, fluids.heatField[cIdx]);
           }
         }
+
         const haz = Math.min(1, maxLava * 2.2 + maxHeat * 1.25);
         this.hazard[idx] = haz;
 
         const isBridge = this.isBridgeCell[idx] === 1;
-        const prevW = this.walkable[idx];
-        if (maxLava > 0.14 || (!isBridge && maxWater > 0.68)) {
-          if (prevW === 1) {
-            this.walkable[idx] = 0;
-            walkabilityChanged = true;
-          }
+        const bridgeFlooded = isBridge && maxWater > 0.3 && maxWaterSurface >= this.elevation[idx] - 0.35;
+        const blocked = maxLava > 0.14 || (!isBridge && maxWater > 0.68) || bridgeFlooded;
+        this.dynamicBlocked[idx] = blocked ? 1 : 0;
+
+        const nextWalkable = this.staticWalkable[idx] === 1 && !blocked ? 1 : 0;
+        if (nextWalkable !== this.walkable[idx]) {
+          this.walkable[idx] = nextWalkable;
+          walkabilityChanged = true;
         }
+
+        // Dynamic water wading cost updates live as water rises or recedes
+        this.cost[idx] =
+          !isBridge && maxWater > 0.16
+            ? Math.max(this.staticCost[idx], 1.8 + maxWater * 1.6)
+            : this.staticCost[idx];
+
         this.hasWaterAccess[idx] =
-          this.walkable[idx] === 1 && haz < 0.22 && maxLava < 0.01
+          nextWalkable === 1 && haz < 0.22 && maxLava < 0.01
             ? this.checkAdjacentDrinkableWater(world, fluids, nx * cs + 1, nz * cs + 1)
             : 0;
       }
     }
+
     if (walkabilityChanged) {
       this.regionsDirty = true;
       this.navRevision++;
+    }
+  }
+
+  /**
+   * Lightweight predictive downhill hazard estimation:
+   * propagates risk from hot/active lava cells downhill along terrain elevation gradients
+   * so evacuating villagers avoid low valleys directly in the path of oncoming lava!
+   */
+  private updatePredictiveHazardField(fluids: FluidHeatSystem): void {
+    this.predictedHazard.fill(0);
+    let hasActiveLava = false;
+    for (let i = 0; i < this.hazard.length; i++) {
+      if (this.hazard[i] > 0.35) {
+        this.predictedHazard[i] = this.hazard[i];
+        hasActiveLava = true;
+      }
+    }
+    if (!hasActiveLava && fluids.getTotalLavaVolume() < 0.5) return;
+
+    // 4 downhill diffusion passes propagate risk ~16 voxels down valleys
+    for (let pass = 0; pass < 4; pass++) {
+      for (let nz = 1; nz < this.height - 1; nz++) {
+        for (let nx = 1; nx < this.width - 1; nx++) {
+          const idx = nz * this.width + nx;
+          const r = this.predictedHazard[idx];
+          if (r < 0.12) continue;
+          const elev = this.elevation[idx];
+          const spread = r * 0.78;
+          const neighbors = [idx - 1, idx + 1, idx - this.width, idx + this.width];
+          for (let k = 0; k < 4; k++) {
+            const ni = neighbors[k];
+            // Flow risk preferentially downhill or across flat valley floor
+            if (this.elevation[ni] <= elev + 1 && spread > this.predictedHazard[ni]) {
+              this.predictedHazard[ni] = spread;
+            }
+          }
+        }
+      }
     }
   }
 
@@ -375,10 +517,6 @@ export class NavGrid {
     return 0;
   }
 
-  /**
-   * Computes connected walkable regions (respecting step-height limits) so reachability
-   * checks across severed rivers/islands execute in O(1) without wasting A* node budget.
-   */
   private rebuildConnectedComponents(): void {
     this.regionId.fill(0);
     let nextRegion = 0;
@@ -401,7 +539,6 @@ export class NavGrid {
           const cz = (cur / this.width) | 0;
           const cElev = this.elevation[cur];
 
-          // 4-connected flood matches diagonal non-corner-cutting reachability
           const neighbors = [cur - 1, cur + 1, cur - this.width, cur + this.width];
           for (let i = 0; i < 4; i++) {
             const ni = neighbors[i];
@@ -419,11 +556,97 @@ export class NavGrid {
     }
   }
 
+  /**
+   * Computes valid, walkable perimeter interaction points for any structure (cottage entrance,
+   * storehouse loading spots, farm work edge, bridge bank access, construction workstations).
+   * Eliminates the bug of targeting blocked building centers!
+   */
+  computeStructureInteractionPoints(s: StructureData): InteractionPoint[] {
+    const pts: InteractionPoint[] = [];
+    const seen = new Set<number>();
+
+    const addIfWalkable = (vx: number, vz: number, kind: InteractionPoint['kind']) => {
+      const [nx, nz] = this.toNav(vx, vz);
+      const idx = nz * this.width + nx;
+      if (!this.walkable[idx] || seen.has(idx)) return;
+      seen.add(idx);
+      pts.push({
+        x: nx * this.cellSize + 1,
+        z: nz * this.cellSize + 1,
+        kind,
+      });
+    };
+
+    if (s.kind === 'farm') {
+      // Farms are walkable across their beds & edges
+      for (let z = s.minZ; z <= s.maxZ; z += 2) {
+        for (let x = s.minX; x <= s.maxX; x += 2) {
+          addIfWalkable(x, z, 'work');
+        }
+      }
+      if (pts.length > 0) return pts.slice(0, 6);
+    }
+
+    const kind: InteractionPoint['kind'] =
+      s.kind === 'storehouse' || s.kind === 'barn'
+        ? 'loading'
+        : s.kind === 'cottage' || s.kind === 'camp'
+        ? 'entrance'
+        : s.kind === 'bridge'
+        ? 'access'
+        : 'work';
+
+    // Scan perimeter 1 to 3 voxels outside the structure bounding box
+    for (let pad = 1; pad <= 3 && pts.length < 6; pad++) {
+      const x0 = Math.max(2, s.minX - pad);
+      const x1 = Math.min(this.width * this.cellSize - 3, s.maxX + pad);
+      const z0 = Math.max(2, s.minZ - pad);
+      const z1 = Math.min(this.height * this.cellSize - 3, s.maxZ + pad);
+
+      // Prefer south (+Z) & west (-X) entrance faces first (matches doorway placement!)
+      for (let x = x0; x <= x1; x += 2) addIfWalkable(x, z1, kind);
+      for (let z = z0; z <= z1; z += 2) addIfWalkable(x0, z, kind);
+      for (let x = x0; x <= x1; x += 2) addIfWalkable(x, z0, kind);
+      for (let z = z0; z <= z1; z += 2) addIfWalkable(x1, z, kind);
+    }
+
+    return pts.slice(0, 6);
+  }
+
+  /**
+   * Returns the closest reachable interaction point for a structure from (fromX, fromZ)
+   * using O(1) connected-component filtering against actual walkable interaction points.
+   */
+  pickBestInteractionPoint(
+    fromX: number,
+    fromZ: number,
+    s: StructureData
+  ): InteractionPoint | null {
+    const startRegion = this.getRegionAtVoxel(fromX, fromZ);
+    const pts = s.interactionPoints.length > 0 ? s.interactionPoints : this.computeStructureInteractionPoints(s);
+    let best: InteractionPoint | null = null;
+    let bestScore = Infinity;
+
+    for (const p of pts) {
+      const [nx, nz] = this.toNav(p.x, p.z);
+      const idx = nz * this.width + nx;
+      if (!this.walkable[idx]) continue;
+      if (startRegion !== 0 && this.regionId[idx] !== startRegion) continue;
+      const haz = this.hazard[idx];
+      if (haz > 0.45) continue;
+      const d = Math.hypot(p.x - fromX, p.z - fromZ) + haz * 30;
+      if (d < bestScore) {
+        bestScore = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
   getRegionAtVoxel(vx: number, vz: number): number {
     const [nx, nz] = this.toNav(vx, vz);
     const id = this.regionId[nz * this.width + nx];
     if (id !== 0) return id;
-    // Check immediate 1-cell ring if standing on a structure edge
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
         const cx = nx + dx;
@@ -449,14 +672,18 @@ export class NavGrid {
     return this.hazard[nz * this.width + nx];
   }
 
+  getPredictedHazardAt(vx: number, vz: number): number {
+    const [nx, nz] = this.toNav(vx, vz);
+    return Math.max(this.hazard[nz * this.width + nx], this.predictedHazard[nz * this.width + nx]);
+  }
+
   isWalkableVoxel(vx: number, vz: number): boolean {
     const [nx, nz] = this.toNav(vx, vz);
     return this.walkable[nz * this.width + nx] === 1;
   }
 
   /**
-   * Validates continuous movement from (fromX, fromZ) to (toX, toZ) so local steering
-   * and collision avoidance NEVER push a villager into walls, cliffs, deep water, lava, or off-world.
+   * Fine-resolution + coarse validation for physical character movement steps.
    */
   validateContinuousStep(
     fromX: number,
@@ -477,15 +704,27 @@ export class NavGrid {
     const tIdx = tnz * this.width + tnx;
 
     if (!this.walkable[tIdx]) {
+      // Allow escaping out of a newly flooded/unsafe cell toward an adjacent walkable cell
+      if (!(allowHazardEscape && !this.walkable[fIdx] && this.staticWalkable[tIdx])) {
+        return false;
+      }
+    }
+
+    if (Math.abs(this.elevation[tIdx] - this.elevation[fIdx]) > MAX_STEP_HEIGHT) {
       return false;
     }
 
-    // Check step height between current and proposed cells
-    if (Math.abs(this.elevation[tIdx] - this.elevation[fIdx]) > MAX_STEP_HEIGHT + 1) {
+    // Never allow local steering/avoidance to bump an agent into a disconnected nav component
+    if (
+      !allowHazardEscape &&
+      this.regionId[fIdx] !== 0 &&
+      this.regionId[tIdx] !== 0 &&
+      this.regionId[tIdx] !== this.regionId[fIdx]
+    ) {
       return false;
     }
 
-    // Prevent diagonal corner cutting at continuous level
+    // Prevent diagonal corner cutting
     if (tnx !== fnx && tnz !== fnz) {
       const c1 = fnz * this.width + tnx;
       const c2 = tnz * this.width + fnx;
@@ -494,22 +733,14 @@ export class NavGrid {
       }
     }
 
-    // Never walk into active molten lava
+    // Fine-resolution exact voxel check: never step into active lava or solid building wall column
     const lava = fluids.getLavaAt(toX, toZ);
     if (lava > 0.08) return false;
-
-    // If not actively escaping hazard, avoid stepping into severe heat
-    if (!allowHazardEscape && fluids.getHeatAt(toX, toZ) > 0.55) {
-      return false;
-    }
+    if (!allowHazardEscape && fluids.getHeatAt(toX, toZ) > 0.55) return false;
 
     return true;
   }
 
-  /**
-   * Snap an arbitrary coordinate (e.g., center of a cottage or lake edge) to nearest walkable cell
-   * preferably within the caller's connected region.
-   */
   snapToWalkable(
     vx: number,
     vz: number,
@@ -527,7 +758,8 @@ export class NavGrid {
       return [gx, gz];
     }
 
-    let bestDist = 9999;
+    const refElev = this.elevation[gIdx];
+    let bestScore = 9999;
     let best: [number, number] | null = null;
     for (let dz = -maxRing; dz <= maxRing; dz++) {
       for (let dx = -maxRing; dx <= maxRing; dx++) {
@@ -538,9 +770,10 @@ export class NavGrid {
         if (!this.walkable[idx]) continue;
         if (preferredRegion !== 0 && this.regionId[idx] !== preferredRegion) continue;
         if (avoidHazard && this.hazard[idx] > 0.5) continue;
-        const d = dx * dx + dz * dz;
-        if (d < bestDist) {
-          bestDist = d;
+        const elevDiff = Math.abs(this.elevation[idx] - refElev);
+        const score = dx * dx + dz * dz + (elevDiff > MAX_STEP_HEIGHT ? elevDiff * 4 : 0);
+        if (score < bestScore) {
+          bestScore = score;
           best = [cx, cz];
         }
       }
@@ -549,11 +782,8 @@ export class NavGrid {
   }
 
   /**
-   * Scalable, admissible A* pathfinding with:
-   * - O(1) connected-component unreachable short-circuit.
-   * - Strict diagonal corner-cutting prevention.
-   * - Adaptive distance-scaled node expansion budget.
-   * - Structured PathResult distinguishing 'unreachable' from 'budget_exceeded'.
+   * Scalable, admissible A* pathfinder with O(1) connected-component short-circuit,
+   * diagonal corner-cutting prevention, and adaptive distance-scaled search budgets.
    */
   findPath(
     startVx: number,
@@ -580,7 +810,6 @@ export class NavGrid {
 
     const goalSnap = this.snapToWalkable(goalVx, goalVz, startRegion, avoidHazard, 3);
     if (!goalSnap) {
-      // Check if target exists in a DIFFERENT disconnected region vs completely invalid
       const anyGoal = this.snapToWalkable(goalVx, goalVz, 0, false, 3);
       return {
         status: anyGoal ? 'unreachable' : 'invalid_target',
@@ -604,22 +833,17 @@ export class NavGrid {
       };
     }
 
-    // O(1) connected-component reachability short-circuit!
     if (startRegion !== 0 && this.regionId[goalIdx] !== startRegion) {
       return { status: 'unreachable', path: [], cost: Infinity, hazardExposure: 0, nodesExpanded: 0 };
     }
 
-    // Adaptive search budget scales cleanly with straight-line distance & map size.
-    // Because unreachable targets are rejected in O(1) via connected components,
-    // connected detours around lakes/rivers get plenty of room to succeed cleanly.
     const distCells = Math.hypot(gx - sx, gz - sz);
     const adaptiveBudget = Math.min(
-      4200,
-      Math.max(1000, Math.round(distCells * 42 + (opts?.urgent ? 900 : 850)))
+      6400,
+      Math.max(1200, Math.round(distCells * 54 + (opts?.urgent ? 1200 : 950)))
     );
     const maxExpanded = opts?.maxExpanded ?? adaptiveBudget;
 
-    // Stamp-based lazy reset (avoids zeroing entire 9,216-node arrays on every search)
     this.searchStamp++;
     if (this.searchStamp >= 0xfffffffe) {
       this.openStamp.fill(0);
@@ -632,7 +856,6 @@ export class NavGrid {
     this.closed[startIdx] = 0;
     this.openStamp[startIdx] = stamp;
 
-    // Binary min-heap for fast O(log N) A* pops across 96x96 grids
     const heapIdx: number[] = [startIdx];
     const heapF: number[] = [distCells * MIN_MOVE_COST];
 
@@ -686,7 +909,7 @@ export class NavGrid {
       [-1, -1, 1.4142],
     ];
 
-    const hazardWeight = avoidHazard ? 12 + caution * 18 : 3.5;
+    const hazardWeight = avoidHazard ? 14 + caution * 20 : 4.0;
     let expanded = 0;
 
     while (heapIdx.length > 0 && expanded < maxExpanded) {
@@ -704,7 +927,7 @@ export class NavGrid {
           const cx = c % this.width;
           const cz = (c / this.width) | 0;
           rev.push({ x: cx * this.cellSize + 1, z: cz * this.cellSize + 1 });
-          hazardExposure += this.hazard[c];
+          hazardExposure += Math.max(this.hazard[c], this.predictedHazard[c] * 0.5);
           c = this.parent[c];
         }
         rev.reverse();
@@ -734,7 +957,6 @@ export class NavGrid {
         const elevDiff = Math.abs(this.elevation[nIdx] - cElev);
         if (elevDiff > MAX_STEP_HEIGHT) continue;
 
-        // STRICT diagonal corner-cutting prevention: both adjacent cardinal cells must be walkable & valid step height!
         if (dx !== 0 && dz !== 0) {
           const adj1 = cz * this.width + nx;
           const adj2 = nz * this.width + cx;
@@ -748,9 +970,10 @@ export class NavGrid {
         }
 
         const haz = this.hazard[nIdx];
+        const pred = this.predictedHazard[nIdx];
         if (avoidHazard && haz > 0.58) continue;
 
-        const stepCost = baseStep * (this.cost[nIdx] + elevDiff * 0.42 + haz * hazardWeight);
+        const stepCost = baseStep * (this.cost[nIdx] + elevDiff * 0.42 + (haz + pred * 0.45) * hazardWeight);
         const tentativeG = cG + stepCost;
 
         const seen = this.openStamp[nIdx] === stamp;
@@ -759,7 +982,6 @@ export class NavGrid {
           this.parent[nIdx] = cur;
           this.closed[nIdx] = 0;
           this.openStamp[nIdx] = stamp;
-          // Admissible heuristic: Euclidean distance * MIN_MOVE_COST
           const h = Math.hypot(gx - nx, gz - nz) * MIN_MOVE_COST;
           pushHeap(nIdx, tentativeG + h);
         }
@@ -775,10 +997,6 @@ export class NavGrid {
     };
   }
 
-  /**
-   * Returns multiple reachable fresh-water access points sorted by distance + safety,
-   * filtered by O(1) connected-component reachability from (fromX, fromZ).
-   */
   findWaterCandidates(fromX: number, fromZ: number, maxCount = 6): NavPoint[] {
     const startRegion = this.getRegionAtVoxel(fromX, fromZ);
     const list: Array<{ x: number; z: number; score: number }> = [];
@@ -794,12 +1012,11 @@ export class NavGrid {
         const vx = nx * this.cellSize + 1;
         const vz = nz * this.cellSize + 1;
         const d = Math.hypot(vx - fromX, vz - fromZ);
-        list.push({ x: vx, z: vz, score: d + haz * 60 });
+        list.push({ x: vx, z: vz, score: d + haz * 60 + this.predictedHazard[idx] * 25 });
       }
     }
 
     list.sort((a, b) => a.score - b.score);
-    // Keep spatially diverse candidates (at least 6 voxels apart) so if one cove is blocked we try another
     const picked: NavPoint[] = [];
     for (const c of list) {
       if (picked.every((p) => Math.hypot(p.x - c.x, p.z - c.z) >= 7)) {
@@ -811,8 +1028,8 @@ export class NavGrid {
   }
 
   /**
-   * Returns multiple dynamically scored, connected safe-site candidates for evacuation,
-   * camp placement, or village relocation. Never relies on hardcoded safe zones.
+   * Scores candidate safe refuges / build sites factoring BOTH current hazard AND
+   * predictive downhill lava/flood risk (`predictedHazard`)!
    */
   findSafeSiteCandidates(
     fromX: number,
@@ -831,7 +1048,8 @@ export class NavGrid {
         if (!this.walkable[idx]) continue;
         if (startRegion !== 0 && this.regionId[idx] !== startRegion) continue;
         const haz = this.hazard[idx];
-        if (haz > 0.10) continue;
+        const pred = this.predictedHazard[idx];
+        if (haz > 0.10 || pred > 0.35) continue;
 
         let safeNeighbors = 0;
         let flatDiff = 0;
@@ -862,13 +1080,14 @@ export class NavGrid {
         const dist = Math.hypot(vx - fromX, vz - fromZ);
 
         let score =
-          50 -
-          haz * 140 +
+          54 -
+          haz * 140 -
+          pred * 95 +
           (cElev >= 20 && cElev <= 32 ? 15 : 0) +
-          (cElev >= 24 ? 6 : 0) -
+          (cElev >= 24 ? 7 : 0) -
           flatDiff * 2.4;
         if (nearWater) score += 14;
-        score -= dist * (preferBuildSite ? 0.16 : 0.24);
+        score -= dist * (preferBuildSite ? 0.16 : 0.22);
         if (preferBuildSite && dist < 10) score -= 8;
 
         raw.push({
@@ -878,6 +1097,7 @@ export class NavGrid {
           elevation: cElev,
           nearWater,
           regionId: this.regionId[idx],
+          predictedRisk: pred,
         });
       }
     }

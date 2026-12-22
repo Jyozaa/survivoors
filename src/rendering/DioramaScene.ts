@@ -91,7 +91,10 @@ export class DioramaScene {
 
   private clockTime = 0;
   private fpsSamples: number[] = [];
+  private frameTimeSamples: number[] = [];
   currentFps = 60;
+  currentFrameTimeMsP95 = 16.6;
+  private cinematicManualOverride = false;
 
   private disposed = false;
 
@@ -278,8 +281,8 @@ export class DioramaScene {
       .addScaledVector(up, centerRy - 0.55);
 
     const aspect = Math.max(0.4, this.viewportWidth / Math.max(1, this.viewportHeight));
-    // Margin factor ~1.14 keeps the entire square island dominant yet comfortably framed on all screens
-    const margin = aspect < 0.8 ? 1.18 : 1.14;
+    // Margin factor ~1.14 on desktop; tighter 1.04 on narrow portrait viewports so the island fills width cleanly
+    const margin = aspect < 0.85 ? 1.04 : 1.14;
     const halfHForHeight = (projH * 0.5) * margin;
     const halfHForWidth = ((projW * 0.5) / aspect) * margin;
 
@@ -339,8 +342,9 @@ export class DioramaScene {
 
   rebuildWorldVisuals(engine: SimulationEngine): void {
     this.remeshDirtyChunks(engine, TOTAL_CHUNKS);
-    this.characterRenderer.rebuildForWorld(engine.civ, engine.getGeneratedMeta());
-    this.fluidRenderer.update(engine.fluids, engine.debris.ripples, this.clockTime, 1.0);
+    this.characterRenderer.rebuildForWorld(engine.civ, engine.getGeneratedMeta(), engine.world);
+    this.fluidRenderer.invalidate();
+    this.fluidRenderer.update(engine.fluids, engine.debris.ripples, this.clockTime, 1.0, 0.016, true);
     this.computeMathematicalFraming(engine);
   }
 
@@ -386,6 +390,7 @@ export class DioramaScene {
 
   orbit(deltaX: number, deltaY: number): void {
     this.cancelIntro();
+    this.cinematicManualOverride = true;
     this.followVillagerId = null;
     this.desiredYaw -= deltaX * 0.0068;
     this.desiredPitch = Math.max(0.24, Math.min(1.28, this.desiredPitch + deltaY * 0.0058));
@@ -393,6 +398,7 @@ export class DioramaScene {
 
   pan(deltaX: number, deltaY: number): void {
     this.cancelIntro();
+    this.cinematicManualOverride = true;
     this.followVillagerId = null;
     const worldPerPixel = (this.baseHalfFrustumHeight * 2) / (this.zoomLevel * Math.max(1, this.viewportHeight));
     const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
@@ -404,6 +410,7 @@ export class DioramaScene {
 
   zoom(delta: number, pointerClientX?: number, pointerClientY?: number): void {
     this.cancelIntro();
+    this.cinematicManualOverride = true;
     const prevZoom = this.desiredZoomLevel;
     const factor = 1 - Math.sign(delta) * Math.min(0.18, Math.abs(delta) * 0.0014);
     const nextZoom = Math.max(0.58, Math.min(4.8, prevZoom * factor));
@@ -459,6 +466,7 @@ export class DioramaScene {
 
   resetCamera(): void {
     this.cancelIntro();
+    this.cinematicManualOverride = false;
     this.followVillagerId = null;
     this.desiredTarget.copy(this.defaultTarget);
     this.desiredYaw = this.defaultYaw;
@@ -631,7 +639,8 @@ export class DioramaScene {
     realDt: number,
     engine: SimulationEngine,
     selection: SelectionTarget | null,
-    settings: GameSettings
+    settings: GameSettings,
+    observationMode = false
   ): void {
     if (this.disposed) return;
 
@@ -643,6 +652,25 @@ export class DioramaScene {
       let sum = 0;
       for (const f of this.fpsSamples) sum += f;
       this.currentFps = Math.round(sum / this.fpsSamples.length);
+
+      this.frameTimeSamples.push(realDt * 1000);
+      if (this.frameTimeSamples.length > 60) this.frameTimeSamples.shift();
+      const sorted = [...this.frameTimeSamples].sort((a, b) => a - b);
+      const p95Idx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95));
+      this.currentFrameTimeMsP95 = Math.round(sorted[p95Idx] * 10) / 10;
+    }
+
+    // Optional gentle cinematic observation orbit (cancels immediately on manual camera input)
+    if (
+      observationMode &&
+      settings.cinematicCamera &&
+      !settings.reducedMotion &&
+      !this.followVillagerId &&
+      !this.cinematicManualOverride
+    ) {
+      this.desiredYaw += realDt * 0.045;
+    } else if (!observationMode) {
+      this.cinematicManualOverride = false;
     }
 
     // Smooth camera follow if tracking a villager
@@ -668,10 +696,10 @@ export class DioramaScene {
       if (this.introProgress >= 1) this.introActive = false;
     }
 
-    // Dynamic lighting following day-night cycle + volcanic glow
+    // Dynamic lighting following day-night cycle + volcanic glow (readable moonlight floor at night)
     const sunAngle = (engine.timeOfDay - 0.25) * Math.PI * 2;
     const sunElev = Math.sin(sunAngle);
-    const dayFactor = Math.max(0, Math.min(1, (sunElev + 0.22) / 0.85));
+    const dayFactor = Math.max(0, Math.min(1, (sunElev + 0.24) / 0.82));
     const nightFactor = 1 - dayFactor;
 
     const volHeat = engine.volcano.craterHeat;
@@ -679,21 +707,21 @@ export class DioramaScene {
 
     this.sunLight.position.set(
       Math.cos(sunAngle) * 38 + 12,
-      Math.max(14, Math.sin(sunAngle) * 44 + 18),
+      Math.max(15, Math.sin(sunAngle) * 44 + 18),
       28
     );
-    this.sunLight.intensity = (0.55 + dayFactor * 2.05) * (1 - ashFactor * 0.25);
+    this.sunLight.intensity = (0.76 + dayFactor * 1.92) * (1 - ashFactor * 0.22);
     this.sunLight.color.setRGB(
-      1.0,
-      0.93 - (1 - dayFactor) * 0.14 - ashFactor * 0.08,
-      0.84 - (1 - dayFactor) * 0.18 - ashFactor * 0.14
+      0.92 + dayFactor * 0.08,
+      0.92 - (1 - dayFactor) * 0.08 - ashFactor * 0.08,
+      0.96 - (1 - dayFactor) * 0.04 - ashFactor * 0.14
     );
 
-    this.fillLight.intensity = 0.55 + dayFactor * 0.58;
+    this.fillLight.intensity = 0.68 + dayFactor * 0.48;
     this.fillLight.color.setRGB(
-      0.78 + ashFactor * 0.12,
-      0.84 - nightFactor * 0.14 - ashFactor * 0.12,
-      0.89 - ashFactor * 0.22
+      0.76 + ashFactor * 0.12,
+      0.83 - nightFactor * 0.08 - ashFactor * 0.12,
+      0.92 - ashFactor * 0.2
     );
 
     const halfX = engine.world.sizeX * 0.5;
@@ -709,7 +737,14 @@ export class DioramaScene {
     // Bounded dirty-chunk remeshing for smooth FPS on 576-chunk square island
     this.remeshDirtyChunks(engine, 16);
 
-    this.fluidRenderer.update(engine.fluids, engine.debris.ripples, this.clockTime, dayFactor);
+    this.fluidRenderer.update(
+      engine.fluids,
+      engine.debris.ripples,
+      this.clockTime,
+      dayFactor,
+      realDt,
+      false
+    );
     this.debrisRenderer.update(
       engine.debris,
       engine.getActiveRain(),
@@ -717,7 +752,16 @@ export class DioramaScene {
       this.clockTime,
       ashFactor
     );
-    this.characterRenderer.update(engine.civ, selection, this.clockTime, nightFactor);
+    this.characterRenderer.update(
+      engine.civ,
+      engine.world,
+      engine.fluids,
+      selection,
+      this.clockTime,
+      realDt,
+      nightFactor,
+      engine.getInterpolationAlpha()
+    );
     this.debugOverlay.update(engine, selection, settings.debugOverlay, realDt);
 
     const shakeMag = Math.max(engine.transientShake, engine.volcano.shakeEnvelope);

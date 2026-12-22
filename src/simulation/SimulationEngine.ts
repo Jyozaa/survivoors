@@ -13,7 +13,7 @@ import { VolcanoController, type VolcanoSnapshot } from './volcano';
 
 export const FIXED_DT = 1 / 20; // 20 Hz deterministic simulation step
 export const DAY_DURATION_SECONDS = 180; // 3 minutes per simulated day at 1x speed
-export const SAVE_SCHEMA_VERSION = 2;
+export const SAVE_SCHEMA_VERSION = 3;
 
 export interface WorldSavePayload {
   version: number;
@@ -67,7 +67,13 @@ export class SimulationEngine {
   private activeRain: { x: number; z: number; radius: number } | null = null;
   private generatedMeta!: GeneratedWorldResult;
 
-  /**Transient visual camera shake impulse (consumed by renderer only, never affects sim) */
+  /** Performance & effective-speed telemetry */
+  effectiveSpeed = 1;
+  lastSimTickMs = 0;
+  private recentStepsWindow = 0;
+  private recentRealTimeWindow = 0;
+
+  /** Transient visual camera shake impulse (consumed by renderer only, never affects sim) */
   transientShake = 0;
 
   constructor(seed = 42071) {
@@ -320,30 +326,48 @@ export class SimulationEngine {
     return this.activeRain;
   }
 
+  getInterpolationAlpha(): number {
+    return this.paused ? 1 : Math.max(0, Math.min(1, this.accumulator / FIXED_DT));
+  }
+
   /**
    * Frame advance with strict delta clamping and bounded catch-up ticks
    * so resuming an inactive tab never causes a runaway simulation explosion.
    */
   advanceFrame(realDtSeconds: number): number {
     this.transientShake = Math.max(0, this.transientShake - realDtSeconds * 2.2);
-    if (this.paused) return 0;
+    if (this.paused) {
+      this.effectiveSpeed = 0;
+      return 0;
+    }
 
     const clampedRealDt = Math.min(0.1, Math.max(0, realDtSeconds));
     this.accumulator += clampedRealDt * this.speed;
 
-    // Max ticks per render frame keeps high speeds responsive without freezing UI
     const maxTicks = this.speed >= 5 ? 8 : 4;
     let steps = 0;
 
+    const tStart = typeof performance !== 'undefined' ? performance.now() : 0;
     while (this.accumulator >= FIXED_DT && steps < maxTicks) {
       this.stepFixed(FIXED_DT);
       this.accumulator -= FIXED_DT;
       steps++;
     }
+    if (steps > 0 && typeof performance !== 'undefined') {
+      this.lastSimTickMs = (performance.now() - tStart) / steps;
+    }
 
-    // Discard excess backlog if we hit the catch-up cap
     if (this.accumulator > FIXED_DT * maxTicks) {
       this.accumulator = 0;
+    }
+
+    // Track honest achieved simulation speed over ~0.5s window
+    this.recentStepsWindow += steps;
+    this.recentRealTimeWindow += clampedRealDt;
+    if (this.recentRealTimeWindow >= 0.5) {
+      this.effectiveSpeed = Math.round(((this.recentStepsWindow * FIXED_DT) / this.recentRealTimeWindow) * 10) / 10;
+      this.recentStepsWindow = 0;
+      this.recentRealTimeWindow = 0;
     }
 
     return steps;
@@ -396,7 +420,7 @@ export class SimulationEngine {
         this.events,
         this.rng
       );
-      this.civ.notifyLocalDisturbance(bx, bz, 22, this.tick, 55);
+      this.civ.notifyLocalDisturbance(bx, bz, 24, this.tick, 55, 28, this.day);
       this.transientShake = Math.min(1, this.transientShake + 0.25);
     });
 
@@ -404,7 +428,7 @@ export class SimulationEngine {
     this.fluids.step(dt, this.world, this.debris, this.events, this.rng);
 
     // Step autonomous villagers & wildlife
-    this.civ.step(dt, this.tick, this.timeOfDay, this.world, this.fluids, this.volcano, this.events, this.rng);
+    this.civ.step(dt, this.tick, this.day, this.timeOfDay, this.world, this.fluids, this.volcano, this.events, this.rng);
   }
 
   // --- Player Tool Actions ---
@@ -425,7 +449,7 @@ export class SimulationEngine {
     );
     if (res.removedCount > 0) {
       this.transientShake = Math.min(1, this.transientShake + 0.22 + strength * 0.35);
-      this.civ.notifyLocalDisturbance(x, z, radius * 3.8 + 8, this.tick, 45 * strength + 15);
+      this.civ.notifyLocalDisturbance(x, z, radius * 3.8 + 8, this.tick, 45 * strength + 15, 36 * strength, this.day);
     }
     return res;
   }
@@ -448,7 +472,7 @@ export class SimulationEngine {
       strength
     );
     if (res.removedCount > 0) {
-      this.civ.notifyLocalDisturbance(to.x, to.z, radius * 2.5 + 6, this.tick, 22);
+      this.civ.notifyLocalDisturbance(to.x, to.z, radius * 2.5 + 6, this.tick, 22, 0, this.day);
     }
     return res;
   }
@@ -468,14 +492,14 @@ export class SimulationEngine {
       intensity
     );
     this.transientShake = Math.min(1, 0.45 + intensity * 0.55);
-    this.civ.notifyLocalDisturbance(x, z, radius * 2.2 + 16, this.tick, 68 * intensity);
+    this.civ.notifyLocalDisturbance(x, z, radius * 2.2 + 16, this.tick, 68 * intensity, 22 * intensity, this.day);
     return fractured;
   }
 
   triggerVolcano(intensity?: number): boolean {
     const ok = this.volcano.triggerEruption(this.events, intensity);
     if (ok) {
-      this.civ.notifyLocalDisturbance(this.volcano.craterX, this.volcano.craterZ, 44, this.tick, 40);
+      this.civ.notifyLocalDisturbance(this.volcano.craterX, this.volcano.craterZ, 54, this.tick, 40, 0, this.day);
     }
     return ok;
   }
@@ -486,7 +510,7 @@ export class SimulationEngine {
     this.events.emit('water_ripple', { x, y: wy, z, strength: 1.0 });
   }
 
-  getSummary(fps = 60): SimSummary {
+  getSummary(fps = 60, frameTimeMsP95 = 16.6): SimSummary {
     const vol = this.volcano.getSummary();
     const weather: SimSummary['weather'] =
       vol.phase === 'ERUPTING'
@@ -507,6 +531,7 @@ export class SimulationEngine {
       timeString: formatSimTime(this.timeOfDay),
       paused: this.paused,
       speed: this.speed,
+      effectiveSpeed: this.effectiveSpeed,
       volcano: vol,
       populationAlive: this.civ.getLivingCount(),
       populationInitial: this.civ.initialPopulation,
@@ -516,21 +541,24 @@ export class SimulationEngine {
       intactBuildings,
       totalBuildings: buildings.length,
       activeProjects: this.civ.projects.filter((p) => p.active).length,
+      communityCount: this.civ.getActiveCommunityRegions().length,
       settlementStatus: this.civ.getSettlementStatus(this.volcano),
-      stocks: { ...this.civ.stocks },
+      stocks: this.civ.stocks,
       weather,
       activeDebrisCount: this.debris.activeDebrisCount,
       quakeCooldown: this.quakeCooldown,
       fps,
+      frameTimeMsP95,
+      simTickMs: Math.round(this.lastSimTickMs * 100) / 100,
       worldDims: { x: this.world.sizeX, z: this.world.sizeZ, y: this.world.sizeY },
     };
   }
 
-  /** Serialize full authoritative world state (conservatively settles active debris) */
+  /**
+   * Non-mutating authoritative snapshot export!
+   * Never alters live debris, fluids, or world voxels when saving.
+   */
   exportSave(): WorldSavePayload {
-    this.debris.settlePendingForSave(this.world);
-    this.fluids.syncGroundHeight(this.world, true);
-
     return {
       version: SAVE_SCHEMA_VERSION,
       savedAt: new Date().toISOString(),
@@ -555,17 +583,22 @@ export class SimulationEngine {
     };
   }
 
-  /** Validate and restore full authoritative world state */
+  /**
+   * 100% Transactional save validation and restoration.
+   * Validates schema, dimensions, RLE integrity & exact decoded length, all fluid arrays,
+   * and entity records into staging buffers BEFORE modifying any live simulation state!
+   * Any malformed save fails cleanly while leaving the live world untouched.
+   */
   importSave(payload: unknown): { ok: true } | { ok: false; error: string } {
     if (!payload || typeof payload !== 'object') {
       return { ok: false, error: 'Save file is empty or malformed.' };
     }
     const p = payload as Partial<WorldSavePayload>;
-    if (p.version === 1) {
+
+    if (p.version === 1 || p.version === 2) {
       return {
         ok: false,
-        error:
-          'Legacy rectangular world save (v1) detected. The expanded 192×192 square island requires a new world; your legacy save has been preserved untouched.',
+        error: `Legacy save format (v${p.version}) detected. This version uses physical local inventories (v${SAVE_SCHEMA_VERSION}); your legacy save has been preserved untouched.`,
       };
     }
     if (p.version !== SAVE_SCHEMA_VERSION) {
@@ -577,47 +610,129 @@ export class SimulationEngine {
     if (p.sizeX !== this.world.sizeX || p.sizeZ !== this.world.sizeZ || p.sizeY !== this.world.sizeY) {
       return {
         ok: false,
-        error: `Save dimensions (${p.sizeX}×${p.sizeZ}×${p.sizeY}) do not match current world (${this.world.sizeX}×${this.world.sizeZ}×${this.world.sizeY}).`,
+        error: `Save dimensions (${String(p.sizeX)}×${String(p.sizeZ)}×${String(p.sizeY)}) do not match current world (${this.world.sizeX}×${this.world.sizeZ}×${this.world.sizeY}).`,
       };
     }
+
+    // 1. Validate numeric headers
     if (
-      !Array.isArray(p.voxelRLE) ||
-      !Array.isArray(p.waterDepth) ||
-      p.waterDepth.length !== this.fluids.cellCount ||
-      !p.volcano ||
-      !p.civilization
+      typeof p.seed !== 'number' || !Number.isFinite(p.seed) ||
+      typeof p.tick !== 'number' || !Number.isFinite(p.tick) || p.tick < 0 ||
+      typeof p.day !== 'number' || !Number.isFinite(p.day) || p.day < 1 ||
+      typeof p.timeOfDay !== 'number' || !Number.isFinite(p.timeOfDay)
     ) {
-      return { ok: false, error: 'Save data is missing required world arrays or entity state.' };
+      return { ok: false, error: 'Save header contains invalid clock or seed values.' };
     }
 
+    // 2. Validate & stage RLE voxel buffer without touching live VoxelWorld!
+    if (!Array.isArray(p.voxelRLE) || p.voxelRLE.length === 0 || p.voxelRLE.length % 2 !== 0) {
+      return { ok: false, error: 'Save voxel RLE stream is missing or misaligned.' };
+    }
+    const expectedVoxels = this.world.data.length;
+    const stagedVoxels = new Uint8Array(expectedVoxels);
+    let offset = 0;
+    for (let i = 0; i < p.voxelRLE.length; i += 2) {
+      const val = p.voxelRLE[i];
+      const run = p.voxelRLE[i + 1];
+      if (
+        typeof val !== 'number' || !Number.isInteger(val) || val < 0 || val > 255 ||
+        typeof run !== 'number' || !Number.isInteger(run) || run <= 0 ||
+        offset + run > expectedVoxels
+      ) {
+        return { ok: false, error: 'Save voxel RLE data is corrupted or out of bounds.' };
+      }
+      stagedVoxels.fill(val, offset, offset + run);
+      offset += run;
+    }
+    if (offset !== expectedVoxels) {
+      return {
+        ok: false,
+        error: `Save voxel RLE decoded to ${offset} cells (expected ${expectedVoxels}).`,
+      };
+    }
+
+    // 3. Validate & stage all 6 fluid/heat arrays strictly
+    const validateFloatArray = (arr: unknown, label: string): Float32Array | null => {
+      if (!Array.isArray(arr) || arr.length !== this.fluids.cellCount) return null;
+      const out = new Float32Array(this.fluids.cellCount);
+      for (let i = 0; i < arr.length; i++) {
+        const v = arr[i];
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return null;
+        out[i] = v;
+      }
+      void label;
+      return out;
+    };
+
+    const stagedWater = validateFloatArray(p.waterDepth, 'waterDepth');
+    const stagedLava = validateFloatArray(p.lavaDepth, 'lavaDepth');
+    const stagedLavaTemp = validateFloatArray(p.lavaTemp, 'lavaTemp');
+    const stagedCooled = validateFloatArray(p.cooledAccum, 'cooledAccum');
+    const stagedHeat = validateFloatArray(p.heatField, 'heatField');
+    const stagedWet = validateFloatArray(p.wetness, 'wetness');
+
+    if (!stagedWater || !stagedLava || !stagedLavaTemp || !stagedCooled || !stagedHeat || !stagedWet) {
+      return { ok: false, error: 'Save fluid or heat arrays are missing, mismatched, or contain non-finite values.' };
+    }
+
+    // 4. Validate volcano & civilization objects strictly before commit
+    if (
+      !p.volcano ||
+      typeof p.volcano !== 'object' ||
+      typeof p.volcano.phase !== 'string' ||
+      typeof p.volcano.intensity !== 'number' ||
+      !Number.isFinite(p.volcano.intensity)
+    ) {
+      return { ok: false, error: 'Save volcano snapshot is malformed.' };
+    }
+
+    if (
+      !p.civilization ||
+      typeof p.civilization !== 'object' ||
+      !Array.isArray(p.civilization.structures) ||
+      !Array.isArray(p.civilization.villagers) ||
+      !Array.isArray(p.civilization.wildlife)
+    ) {
+      return { ok: false, error: 'Save civilization records are missing or malformed.' };
+    }
+
+    for (const v of p.civilization.villagers) {
+      if (
+        !v ||
+        typeof v !== 'object' ||
+        typeof v.id !== 'string' ||
+        typeof v.x !== 'number' || !Number.isFinite(v.x) ||
+        typeof v.z !== 'number' || !Number.isFinite(v.z)
+      ) {
+        return { ok: false, error: 'Save contains a malformed villager record.' };
+      }
+    }
+
+    // --- ALL VALIDATION SUCCEEDED: ATOMIC COMMIT TO LIVE ENGINE ---
     this.debris.clear();
     this.support.clear();
     this.activeRain = null;
-    this.seed = typeof p.seed === 'number' ? p.seed : 42071;
+    this.seed = p.seed;
     this.rng = new SeededRNG(this.seed);
-    if (typeof p.rngState === 'number') this.rng.setState(p.rngState);
-    this.tick = typeof p.tick === 'number' ? p.tick : 0;
-    this.day = typeof p.day === 'number' ? p.day : 1;
-    this.timeOfDay = typeof p.timeOfDay === 'number' ? p.timeOfDay : 0.36;
+    if (typeof p.rngState === 'number' && Number.isFinite(p.rngState)) {
+      this.rng.setState(p.rngState);
+    }
+    this.tick = p.tick;
+    this.day = p.day;
+    this.timeOfDay = p.timeOfDay;
 
-    this.world.decodeRLE(p.voxelRLE);
-    this.fluids.waterDepth.set(p.waterDepth);
-    if (Array.isArray(p.lavaDepth) && p.lavaDepth.length === this.fluids.cellCount) {
-      this.fluids.lavaDepth.set(p.lavaDepth);
-    }
-    if (Array.isArray(p.lavaTemp) && p.lavaTemp.length === this.fluids.cellCount) {
-      this.fluids.lavaTemp.set(p.lavaTemp);
-    }
-    if (Array.isArray(p.cooledAccum) && p.cooledAccum.length === this.fluids.cellCount) {
-      this.fluids.cooledAccum.set(p.cooledAccum);
-    }
-    if (Array.isArray(p.heatField) && p.heatField.length === this.fluids.cellCount) {
-      this.fluids.heatField.set(p.heatField);
-    }
-    if (Array.isArray(p.wetness) && p.wetness.length === this.fluids.cellCount) {
-      this.fluids.wetness.set(p.wetness);
-    }
+    this.world.data.set(stagedVoxels);
+    this.world.recomputeHeightMap();
+    this.world.markAllDirty();
+
+    this.fluids.waterDepth.set(stagedWater);
+    this.fluids.lavaDepth.set(stagedLava);
+    this.fluids.lavaTemp.set(stagedLavaTemp);
+    this.fluids.cooledAccum.set(stagedCooled);
+    this.fluids.heatField.set(stagedHeat);
+    this.fluids.wetness.set(stagedWet);
     this.fluids.syncGroundHeight(this.world, true);
+    this.fluids.fluidRevision++;
 
     this.volcano.restore(p.volcano);
     this.civ.restore(p.civilization, this.world, this.fluids);

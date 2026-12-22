@@ -399,6 +399,15 @@ export function generateSleepingMountain(world: VoxelWorld, seed = 42071): Gener
       1
     );
 
+    const initialInv =
+      spec.id === 'bldg-storehouse-1'
+        ? { food: 78, wood: 26, stone: 14 }
+        : spec.id === 'bldg-storehouse-2'
+        ? { food: 54, wood: 16, stone: 10 }
+        : spec.kind === 'barn'
+        ? { food: 34, wood: 10, stone: 6 }
+        : { food: 0, wood: 0, stone: 0 };
+
     structures.push({
       id: spec.id,
       name: spec.name,
@@ -422,6 +431,9 @@ export function generateSleepingMountain(world: VoxelWorld, seed = 42071): Gener
       woodRequired: 12,
       stoneRequired: 8,
       variant: spec.variant,
+      inventory: initialInv,
+      reservedOut: { food: 0, wood: 0, stone: 0 },
+      interactionPoints: [],
     });
     occupiedFootprints.push({ minX: bx - 1, minZ: bz - 1, maxX: bx + spec.w, maxZ: bz + spec.d });
   }
@@ -440,7 +452,7 @@ export function generateSleepingMountain(world: VoxelWorld, seed = 42071): Gener
     const z1 = nz2z(nz1);
     const x2 = nx2x(nx2);
     const z2 = nz2z(nz2);
-    const steps = Math.max(Math.abs(x2 - x1), Math.abs(z2 - z1));
+    const steps = Math.max(1, Math.ceil(Math.hypot(x2 - x1, z2 - z1) * 1.6));
     const h1 = world.getSurfaceHeight(x1, z1);
     const h2 = world.getSurfaceHeight(x2, z2);
     const deckY = Math.max(Math.ceil(waterSurfaceY) + 1, Math.round((h1 + h2) * 0.5));
@@ -467,9 +479,11 @@ export function generateSleepingMountain(world: VoxelWorld, seed = 42071): Gener
         const vx = Math.round(cx + perpX * w);
         const vz = Math.round(cz + perpZ * w);
         if (!world.inBounds(vx, y, vz)) continue;
-        // Ensure continuous double-wide deck support for strict bridge connectivity checks
-        world.set(vx, y, vz, MaterialId.BRIDGE_WOOD, false);
-        placed++;
+        // Ensure continuous double-wide deck support without double-counting overlapping voxels
+        if (world.get(vx, y, vz) !== MaterialId.BRIDGE_WOOD) {
+          world.set(vx, y, vz, MaterialId.BRIDGE_WOOD, false);
+          placed++;
+        }
         minX = Math.min(minX, vx);
         minY = Math.min(minY, y);
         minZ = Math.min(minZ, vz);
@@ -478,8 +492,10 @@ export function generateSleepingMountain(world: VoxelWorld, seed = 42071): Gener
         maxZ = Math.max(maxZ, vz);
 
         if (Math.abs(w) === Math.floor(width / 2) && i % 2 === 0 && y + 1 < world.sizeY - 1) {
-          world.set(vx, y + 1, vz, MaterialId.BRIDGE_WOOD, false);
-          placed++;
+          if (world.get(vx, y + 1, vz) !== MaterialId.BRIDGE_WOOD) {
+            world.set(vx, y + 1, vz, MaterialId.BRIDGE_WOOD, false);
+            placed++;
+          }
           maxY = Math.max(maxY, y + 1);
         }
         if (i === 1 || i === steps - 1 || i === Math.floor(steps / 2)) {
@@ -516,6 +532,9 @@ export function generateSleepingMountain(world: VoxelWorld, seed = 42071): Gener
       woodRequired: 10,
       stoneRequired: 0,
       variant: 0,
+      inventory: { food: 0, wood: 0, stone: 0 },
+      reservedOut: { food: 0, wood: 0, stone: 0 },
+      interactionPoints: [],
     });
     occupiedFootprints.push({ minX: minX - 1, minZ: minZ - 1, maxX: maxX + 1, maxZ: maxZ + 1 });
   };
@@ -577,6 +596,16 @@ export function generateSleepingMountain(world: VoxelWorld, seed = 42071): Gener
       woodRequired: 4,
       stoneRequired: 0,
       variant: 0,
+      inventory: { food: 0, wood: 0, stone: 0 },
+      reservedOut: { food: 0, wood: 0, stone: 0 },
+      interactionPoints: [],
+      farm: {
+        stage: f.id === 'bldg-farm-1' || f.id === 'bldg-farm-2' ? 'mature' : 'growing',
+        growthProgress: f.id === 'bldg-farm-1' || f.id === 'bldg-farm-2' ? 1.0 : 0.62,
+        yieldReady: f.id === 'bldg-farm-1' || f.id === 'bldg-farm-2' ? 16 : 0,
+        moisture: 0.78,
+        tendedBonus: 0,
+      },
     });
     occupiedFootprints.push({ minX: fx0 - 1, minZ: fz0 - 1, maxX: fx0 + f.w, maxZ: fz0 + f.d });
   }

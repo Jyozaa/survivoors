@@ -98,33 +98,38 @@ export class DebrisRenderer {
     this.particlePoints.renderOrder = 5;
     this.group.add(this.particlePoints);
 
-    // 3. Soft miniature drifting clouds above the diorama
+    // 3. Stylized handcrafted flat-bottomed layered cloud banks (avoiding crude plain spheres!)
     const cloudMat = new THREE.MeshStandardMaterial({
       color: '#EAE7DE',
       roughness: 0.96,
       metalness: 0.0,
+      flatShading: true,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.62,
     });
-    const puffGeo = new THREE.SphereGeometry(1, 10, 8);
+    const puffGeo = new THREE.DodecahedronGeometry(1, 1);
+    const slabGeo = new THREE.CylinderGeometry(1.4, 1.65, 0.36, 7);
     const cloudConfigs = [
-      { x: -16, y: 17.5, z: -10, s: 1.25, speed: 0.34 },
-      { x: 5, y: 18.6, z: -14, s: 1.45, speed: 0.26 },
-      { x: 16, y: 16.8, z: 9, s: 1.05, speed: 0.40 },
-      { x: -8, y: 17.8, z: 14, s: 1.15, speed: 0.30 },
+      { x: -16, y: 18.2, z: -12, s: 1.35, speed: 0.28 },
+      { x: 6, y: 19.2, z: -15, s: 1.55, speed: 0.22 },
+      { x: 17, y: 17.6, z: 10, s: 1.15, speed: 0.34 },
+      { x: -9, y: 18.4, z: 15, s: 1.25, speed: 0.25 },
     ];
     for (const cfg of cloudConfigs) {
       const g = new THREE.Group();
+      const base = new THREE.Mesh(slabGeo, cloudMat);
+      base.scale.set(1.35 * cfg.s, 0.85 * cfg.s, 0.82 * cfg.s);
+      g.add(base);
       const puffs: Array<[number, number, number, number, number]> = [
-        [0, 0, 0, 1.5, 0.75],
-        [-1.1, -0.1, 0.2, 1.1, 0.65],
-        [1.15, -0.05, -0.15, 1.15, 0.68],
-        [0.2, 0.25, 0.35, 1.0, 0.65],
+        [-0.35, 0.28, 0.05, 1.05, 0.48],
+        [0.55, 0.22, -0.1, 0.92, 0.42],
+        [-1.15, 0.12, 0.12, 0.72, 0.34],
+        [1.25, 0.10, 0.08, 0.68, 0.32],
       ];
       for (const [px, py, pz, rx, ry] of puffs) {
         const m = new THREE.Mesh(puffGeo, cloudMat);
         m.position.set(px * cfg.s, py * cfg.s, pz * cfg.s);
-        m.scale.set(rx * cfg.s, ry * cfg.s, rx * 0.78 * cfg.s);
+        m.scale.set(rx * cfg.s, ry * cfg.s, rx * 0.72 * cfg.s);
         g.add(m);
       }
       g.position.set(cfg.x, cfg.y, cfg.z);

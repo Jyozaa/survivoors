@@ -27,6 +27,10 @@ export class DebugOverlay {
   private candGeo: THREE.SphereGeometry;
   private candMat: THREE.MeshBasicMaterial;
 
+  private ipMesh: THREE.InstancedMesh;
+  private ipGeo: THREE.OctahedronGeometry;
+  private ipMat: THREE.MeshBasicMaterial;
+
   private dummy = new THREE.Object3D();
   private col = new THREE.Color();
   private lastNavRev = -1;
@@ -59,6 +63,13 @@ export class DebugOverlay {
     this.candMesh.count = 0;
     this.candMesh.renderOrder = 21;
     this.group.add(this.candMesh);
+
+    this.ipGeo = new THREE.OctahedronGeometry(0.11, 0);
+    this.ipMat = new THREE.MeshBasicMaterial({ depthTest: false, transparent: true, opacity: 0.85 });
+    this.ipMesh = new THREE.InstancedMesh(this.ipGeo, this.ipMat, 256);
+    this.ipMesh.count = 0;
+    this.ipMesh.renderOrder = 19;
+    this.group.add(this.ipMesh);
   }
 
   update(engine: SimulationEngine, selection: SelectionTarget | null, enabled: boolean, realDt: number): void {
@@ -82,10 +93,11 @@ export class DebugOverlay {
           const elev = nav.elevation[idx];
           const walk = nav.walkable[idx] === 1;
           const haz = nav.hazard[idx];
+          const predHaz = nav.predictedHazard[idx];
           const bridge = nav.isBridgeCell[idx] === 1;
 
-          // Keep visual density clean: draw blocked, hazard, bridge, and every 2nd walkable cell
-          if (walk && haz < 0.08 && !bridge && (nx + nz) % 2 !== 0) continue;
+          // Keep visual density clean: draw blocked, hazard, predicted hazard, bridge, and every 2nd walkable cell
+          if (walk && haz < 0.08 && predHaz < 0.2 && !bridge && (nx + nz) % 2 !== 0) continue;
 
           const wx = (nx * nav.cellSize + 1 - halfX) * VOXEL_SCALE;
           const wy = (elev + 0.14) * VOXEL_SCALE;
@@ -98,6 +110,8 @@ export class DebugOverlay {
 
           if (haz > 0.25) {
             this.col.set('#E96837');
+          } else if (predHaz > 0.22) {
+            this.col.set('#F0A83A');
           } else if (bridge) {
             this.col.set('#64D2E6');
           } else if (!walk) {
@@ -112,6 +126,30 @@ export class DebugOverlay {
       this.navCellsMesh.count = count;
       this.navCellsMesh.instanceMatrix.needsUpdate = true;
       if (this.navCellsMesh.instanceColor) this.navCellsMesh.instanceColor.needsUpdate = true;
+
+      // Render explicit walkable structure interaction points
+      let ipCount = 0;
+      for (const s of engine.civ.structures) {
+        if (s.state === 'ruined') continue;
+        for (const ip of s.interactionPoints) {
+          if (ipCount >= 256) break;
+          const wy = engine.world.getGroundHeight(ip.x, ip.z);
+          this.dummy.position.set(
+            (ip.x - halfX) * VOXEL_SCALE,
+            (wy + 0.85) * VOXEL_SCALE,
+            (ip.z - halfZ) * VOXEL_SCALE
+          );
+          this.dummy.scale.set(1, 1, 1);
+          this.dummy.updateMatrix();
+          this.ipMesh.setMatrixAt(ipCount, this.dummy.matrix);
+          this.col.set(ip.kind === 'loading' ? '#F5C451' : ip.kind === 'work' ? '#7CE078' : '#70D6EE');
+          this.ipMesh.setColorAt(ipCount, this.col);
+          ipCount++;
+        }
+      }
+      this.ipMesh.count = ipCount;
+      this.ipMesh.instanceMatrix.needsUpdate = true;
+      if (this.ipMesh.instanceColor) this.ipMesh.instanceColor.needsUpdate = true;
     }
 
     // Selected villager's exact active A* path & candidate markers
@@ -173,5 +211,7 @@ export class DebugOverlay {
     this.pathMat.dispose();
     this.candGeo.dispose();
     this.candMat.dispose();
+    this.ipGeo.dispose();
+    this.ipMat.dispose();
   }
 }
