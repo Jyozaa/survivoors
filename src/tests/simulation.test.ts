@@ -5,8 +5,8 @@ import { CHUNK_SIZE, CHUNKS_X, CHUNKS_Z, NAV_GRID_H, NAV_GRID_W, WORLD_SIZE_X, W
 
 describe('survivoors square world & core simulation', () => {
   it('generates deterministic 192x192 square Sleeping Mountain baseline with 32 villagers', () => {
-    const a = new SimulationEngine(42071);
-    const b = new SimulationEngine(42071);
+    const a = new SimulationEngine(42071, 'sandbox');
+    const b = new SimulationEngine(42071, 'sandbox');
 
     // Verify 1:1 square horizontal footprint and matching navigation dimensions
     expect(a.world.sizeX).toBe(WORLD_SIZE_X);
@@ -35,7 +35,7 @@ describe('survivoors square world & core simulation', () => {
   });
 
   it('applies impact respecting material strength, bedrock anchor, and chunk-boundary dirty flags', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     engine.world.dirtyChunks.fill(0);
 
     // Strike right on a chunk boundary (x = 32, z = 96)
@@ -57,7 +57,7 @@ describe('survivoors square world & core simulation', () => {
   });
 
   it('continuous carve stroke removes voxels along interpolated path and redirects water', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     // Find a water cell on the eastern shore of the alpine lake and an adjacent dry cell to the east
     const lakeZ = Math.round(engine.world.sizeZ * 0.30);
     let waterEdgeX = Math.round(engine.world.sizeX * 0.64);
@@ -151,7 +151,7 @@ describe('survivoors square world & core simulation', () => {
   });
 
   it('quake genuinely fractures terrain/structures and respects cooldown', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     const vc = engine.civ.villageCenter;
     const fractured = engine.triggerQuake(vc.x, vc.z, 16, 0.9);
     expect(fractured).toBeGreaterThan(10);
@@ -160,7 +160,7 @@ describe('survivoors square world & core simulation', () => {
   });
 
   it('baseline calm settlement sustains all 32 villagers without intervention', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     for (let i = 0; i < 800; i++) {
       engine.stepFixed(FIXED_DT);
     }
@@ -203,7 +203,7 @@ describe('survivoors square world & core simulation', () => {
   });
 
   it('save v2 roundtrips accurately and rejects legacy v1 or malformed saves gracefully', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     const vc = engine.civ.villageCenter;
     const surfY = engine.world.getSurfaceHeight(vc.x, vc.z);
     engine.triggerImpact(vc.x, surfY - 1, vc.z, 4.0, 0.9);

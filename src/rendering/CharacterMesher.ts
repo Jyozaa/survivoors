@@ -18,8 +18,31 @@ export interface SculptedVillagerRig {
   carryWood: THREE.Group;
   carryStone: THREE.Mesh;
   carryFood: THREE.Mesh;
+  /** Generic tinted cargo crate for clay, bricks, ore, metal, fuel, machinery & electronics */
+  carryCrate: THREE.Mesh;
   toolProp: THREE.Group;
   selectRing: THREE.Mesh;
+  /** Base appearance scale (life-stage scale is multiplied on top by the renderer) */
+  baseScaleY: number;
+  baseScaleXZ: number;
+  /** Appearance signature used to rebuild rig when attire/hair evolves with age or era */
+  signature: string;
+  /** Per-rig materials to dispose when the rig is evicted */
+  ownedMaterials: THREE.Material[];
+}
+
+export function appearanceSignature(appearance: VillagerAppearance, role: VillagerRole): string {
+  return [
+    appearance.tunicColor,
+    appearance.accentColor,
+    appearance.trouserColor,
+    appearance.hairColor,
+    appearance.skinColor,
+    appearance.hairStyle,
+    appearance.garmentStyle,
+    appearance.hatStyle,
+    role,
+  ].join('|');
 }
 
 // Reusable sculpted anatomical geometries (shared across all 32+ villagers for high FPS!)
@@ -125,6 +148,28 @@ function buildSharedGeometries() {
   const headband = new THREE.TorusGeometry(0.098, 0.014, 8, 18);
   headband.rotateX(Math.PI / 2);
 
+  // Industrial hard hat (dome + short brim) and Tomorrow-era smart visor band
+  const hardhatPts = [
+    new THREE.Vector2(0.0, 0.118),
+    new THREE.Vector2(0.06, 0.112),
+    new THREE.Vector2(0.098, 0.07),
+    new THREE.Vector2(0.112, 0.012),
+    new THREE.Vector2(0.132, 0.004),
+    new THREE.Vector2(0.132, -0.006),
+    new THREE.Vector2(0.104, -0.002),
+  ];
+  const hardhat = new THREE.LatheGeometry(hardhatPts, 18);
+  hardhat.computeVertexNormals();
+  const visor = new THREE.TorusGeometry(0.1, 0.017, 6, 20, Math.PI * 1.05);
+  visor.rotateX(Math.PI / 2);
+  visor.rotateY(Math.PI * 0.975);
+
+  // Modern collar / Tomorrow chest seam detail
+  const collar = new THREE.TorusGeometry(0.06, 0.013, 6, 16);
+  collar.rotateX(Math.PI / 2);
+  const seam = new THREE.BoxGeometry(0.018, 0.2, 0.012);
+  const cargoCrate = new THREE.BoxGeometry(0.15, 0.12, 0.13);
+
   // 10. Role Accessories: Scout Cloak, Builder Apron, Forager Wicker Basket, Satchel
   const cloakPts = [
     new THREE.Vector2(0.065, 0.165),
@@ -180,6 +225,11 @@ function buildSharedGeometries() {
     strawHat,
     clothCap,
     headband,
+    hardhat,
+    visor,
+    collar,
+    seam,
+    cargoCrate,
     cloak,
     apron,
     basket,
@@ -223,6 +273,25 @@ const sharedWoodMat = new THREE.MeshStandardMaterial({ color: '#8C6543', roughne
 const sharedStoneMat = new THREE.MeshStandardMaterial({ color: '#8A8377', roughness: 0.90 });
 const sharedFoodMat = new THREE.MeshStandardMaterial({ color: '#C8A65C', roughness: 0.88 });
 const sharedIronMat = new THREE.MeshStandardMaterial({ color: '#696F74', roughness: 0.62, metalness: 0.25 });
+const sharedHardhatMat = new THREE.MeshStandardMaterial({ color: '#E0B23E', roughness: 0.5 });
+const sharedVisorMat = new THREE.MeshStandardMaterial({
+  color: '#7FD6E4',
+  emissive: '#2E7F8C',
+  emissiveIntensity: 0.55,
+  roughness: 0.25,
+  metalness: 0.3,
+});
+
+/** Shared cargo tints for processed & advanced resources */
+export const CARGO_MATERIALS: Record<string, THREE.MeshStandardMaterial> = {
+  clay: new THREE.MeshStandardMaterial({ color: '#B07A55', roughness: 0.92 }),
+  bricks: new THREE.MeshStandardMaterial({ color: '#A44F3A', roughness: 0.88 }),
+  ore: new THREE.MeshStandardMaterial({ color: '#7C6A5C', roughness: 0.8, metalness: 0.2 }),
+  metal: new THREE.MeshStandardMaterial({ color: '#9AA3AA', roughness: 0.4, metalness: 0.7 }),
+  fuel: new THREE.MeshStandardMaterial({ color: '#2B2826', roughness: 0.75 }),
+  machinery: new THREE.MeshStandardMaterial({ color: '#6F7A84', roughness: 0.5, metalness: 0.5 }),
+  electronics: new THREE.MeshStandardMaterial({ color: '#3F7F86', emissive: '#1C4A50', roughness: 0.35 }),
+};
 
 /**
  * Builds an articulated, sculpted non-blocky miniature human figurine with coherent anatomy,
@@ -238,6 +307,7 @@ export function createSculptedVillagerRig(
   // Balanced miniature scale readable across the enlarged 192x192 island without dwarfing cottages
   const baseScale = 1.18 * appearance.heightScale;
   root.scale.set(baseScale * appearance.buildWidth, baseScale, baseScale * appearance.buildWidth);
+  const ownedMaterials: THREE.Material[] = [];
 
   const shadow = new THREE.Mesh(g.shadow, sharedShadowMat);
   shadow.position.y = 0.014;
@@ -253,6 +323,7 @@ export function createSculptedVillagerRig(
   const trouserMat = new THREE.MeshStandardMaterial({ color: appearance.trouserColor, roughness: 0.86 });
   const skinMat = new THREE.MeshStandardMaterial({ color: appearance.skinColor, roughness: 0.72 });
   const hairMat = new THREE.MeshStandardMaterial({ color: appearance.hairColor, roughness: 0.82 });
+  ownedMaterials.push(tunicMat, accentMat, trouserMat, skinMat, hairMat);
 
   // Pelvis/hips root at Y = 0.30 (leg length = 0.30)
   const hips = new THREE.Group();
@@ -316,6 +387,7 @@ export function createSculptedVillagerRig(
       roughness: 0.86,
       side: THREE.DoubleSide,
     });
+    ownedMaterials.push(cloak.material);
     cloak.position.set(0, 0.01, -0.015);
     cloak.castShadow = true;
     torso.add(cloak);
@@ -324,6 +396,22 @@ export function createSculptedVillagerRig(
     satchel.position.set(-0.105, -0.055, 0.035);
     satchel.rotation.z = 0.18;
     torso.add(satchel);
+  }
+  if (appearance.garmentStyle === 'workwear') {
+    const apron = new THREE.Mesh(g.apron, accentMat);
+    apron.scale.set(1.05, 0.8, 1);
+    apron.position.set(0, 0.02, 0.094);
+    torso.add(apron);
+  }
+  if (appearance.garmentStyle === 'modern' || appearance.garmentStyle === 'tomorrow') {
+    const collar = new THREE.Mesh(g.collar, accentMat);
+    collar.position.y = 0.168;
+    torso.add(collar);
+    if (appearance.garmentStyle === 'tomorrow') {
+      const seamMesh = new THREE.Mesh(g.seam, sharedVisorMat);
+      seamMesh.position.set(0, 0.04, 0.1);
+      torso.add(seamMesh);
+    }
   }
   if (role === 'forager') {
     const basket = new THREE.Mesh(g.basket, sharedBasketMat);
@@ -444,6 +532,15 @@ export function createSculptedVillagerRig(
     band.position.set(0, 0.045, 0);
     band.rotation.x = -0.12;
     head.add(band);
+  } else if (appearance.hatStyle === 'hardhat') {
+    const hh = new THREE.Mesh(g.hardhat, sharedHardhatMat);
+    hh.position.set(0, 0.03, -0.004);
+    hh.castShadow = true;
+    head.add(hh);
+  } else if (appearance.hatStyle === 'visor') {
+    const vz = new THREE.Mesh(g.visor, sharedVisorMat);
+    vz.position.set(0, 0.018, 0.004);
+    head.add(vz);
   }
 
   // --- Visibly Carried Resource Objects (wood logs, stone block, food sack) ---
@@ -467,6 +564,10 @@ export function createSculptedVillagerRig(
   const carryFood = new THREE.Mesh(g.foodSack, sharedFoodMat);
   carryGroup.add(carryFood);
 
+  const carryCrate = new THREE.Mesh(g.cargoCrate, CARGO_MATERIALS.clay);
+  carryCrate.castShadow = true;
+  carryGroup.add(carryCrate);
+
   return {
     root,
     hips,
@@ -484,7 +585,12 @@ export function createSculptedVillagerRig(
     carryWood,
     carryStone,
     carryFood,
+    carryCrate,
     toolProp,
     selectRing,
+    baseScaleY: baseScale,
+    baseScaleXZ: baseScale * appearance.buildWidth,
+    signature: appearanceSignature(appearance, role),
+    ownedMaterials,
   };
 }

@@ -1,22 +1,28 @@
-# survivoors
+# survivoors — The Evolution of Civilization
 
-**survivoors** is a tactile 3D micro-voxel destruction sandbox, natural-disaster simulator, and autonomous miniature civilization simulation running directly in the browser.
+**survivoors** is a browser-based 3D micro-voxel civilization evolution and environmental destruction simulator.
 
-Observe **Sleeping Mountain** — a `192 × 192 × 64` square miniature island suspended against a quiet charcoal backdrop. Alter the terrain, carve waterways, trigger localized tremors, or awaken the dormant northwestern volcano. The world fractures into tumbling cubic micro-voxels, surface water and molten lava respond to the altered landscape, lava cools into permanent basalt deposits, and 32 sculpted, non-blocky villagers independently farm, transport physical supplies, socialize, scout, evacuate, rebuild, relocate, or decline.
+In the primary campaign, **The First Ten**, ten persistent human founders awaken around a single campfire beneath a dormant volcano inside a destructible `192 × 192 × 64` square miniature world. You do not micromanage individual citizens, manually place completed buildings, or click research buttons. Instead, you act as a god shaping the physical and ecological conditions of the landscape while an autonomous humanity forages, forms households, raises generations of descendants, discovers 24 technologies across **seven historical eras**, builds villages, factories, electrical grids, and eco-towers, and strives toward a flourishing, renewable **Age of Tomorrow** — or faces decline and extinction.
 
-![survivoors — 192x192 Sleeping Mountain square island](docs/screenshots/01_desktop_1920.png)
+> *"Ten souls awaken beneath a sleeping mountain. They possess little more than primitive tools, shelter, and the will to survive. Their descendants may build a civilization beyond imagination, or their story may end before it truly begins. Their future lies in your hands."*
 
-![survivoors — Sculpted villagers close-up & personal history](docs/screenshots/02_villager_closeup.png)
+![survivoors — The First Ten opening campaign over the 192x192 square world](docs/screenshots/01_first_ten_intro.png)
 
-![survivoors — AI, interaction points & navigation debug overlay](docs/screenshots/03_debug_overlay.png)
+![survivoors — Founders' Hearth campfire, household formation & citizen inspector](docs/screenshots/02_founding_hearth.png)
 
-![survivoors — Active volcanic eruption & evacuation](docs/screenshots/05_eruption_evacuation.png)
+![survivoors — Multi-generation Family Tree & two-survivor recovery](docs/screenshots/03_family_tree.png)
+
+![survivoors — Industrial Age city, Society & Demographics dashboard](docs/screenshots/04_industrial_tech_society.png)
+
+![survivoors — Micro-voxel destruction, night lighting & power grid disruption](docs/screenshots/05_power_grid_destruction.png)
+
+![survivoors — Era VII Age of Tomorrow Eco-Towers, Solar Spires & Victory](docs/screenshots/06_age_of_tomorrow_victory.png)
 
 ## Requirements & Setup
 
 - **Node.js** 18+ and **npm** 9+
-- A browser supporting **WebGL 2**
-- Zero backend servers, API keys, remote fonts, or external asset CDNs required at runtime.
+- A modern browser supporting **WebGL 2**
+- 100% offline-capable at runtime: zero backend servers, API keys, LLM calls, remote fonts, or external asset CDNs.
 
 ```bash
 npm ci
@@ -30,48 +36,57 @@ Open `http://localhost:5173/` in your browser.
 | Command | Purpose |
 | --- | --- |
 | `npm run dev` | Start Vite local development server |
-| `npm run build` | Typecheck (`tsc --noEmit`) and build production bundle to `dist/` |
+| `npm run build` | Run strict TypeScript check (`tsc --noEmit`) and build production bundle to `dist/` |
 | `npm run preview` | Preview the built production bundle locally |
 | `npm run typecheck` | Run strict TypeScript typecheck |
-| `npm run test` | Run deterministic Vitest simulation, AI, navigation, economy & 10-day peaceful survival test suites |
+| `npm run test` | Run all 38 deterministic Vitest tests across core physics, AI/navigation, 10-day multi-seed survival, and *The First Ten* generational campaign |
 
-## Controls
+## Controls & Divine Interventions
 
 | Input | Action |
 | --- | --- |
-| `Left Click / Drag` | Use active tool (Inspect/Touch, Impact, Carve, Rain, Quake, Volcano) |
-| `Right Drag` | Orbit camera smoothly around the island center (also exits character follow & cinematic drift) |
-| `Middle Drag` or `Shift + Right Drag` | Pan camera (bounded cleanly to keep island discoverable) |
-| `Scroll Wheel` / Two-finger pinch | Zoom in and out (with gentle zoom-to-pointer) |
-| `1` – `6` | Select tool directly (`1` Inspect, `2` Impact, `3` Carve, `4` Rain, `5` Quake, `6` Volcano) |
-| `Space` | Pause / resume simulation |
+| `Left Click / Drag` | Apply active divine tool (`1` Inspect, `2` Shape Earth, `3` Carve, `4` Rain, `5` Nurture, `6` Impact, `7` Quake, `8` Volcano) |
+| `Right Drag` | Smoothly orbit camera around the island center (exits citizen follow & cinematic drift) |
+| `Middle Drag` or `Shift + Right Drag` | Pan camera across the square diorama |
+| `Scroll Wheel` / Two-finger pinch | Zoom in and out (orthographic zoom-to-pointer) |
+| `1` – `8` | Select divine tool directly |
+| `T` | Toggle **Eras & Technology** progression drawer |
+| `P` | Toggle **Society & Ecology** demographics, economy, and infrastructure drawer |
+| `J` | Toggle **Historical Chronicle** drawer |
+| `Space` | Pause / resume multi-timescale simulation (`0.5×`, `1×`, `4×`, `12×`, `30×` Historical Acceleration) |
 | `H` | Toggle clean Observation Mode (hides HUD chrome; optional Cinematic Observation Camera in Settings) |
 | `R` | Recenter mathematically framed orthographic island view |
-| `D` | Toggle AI & Navigation Debug Overlay (live nav grid, interaction points, predicted hazard, A* path, utility scores) |
+| `D` | Toggle 3D AI & Navigation Debug Overlay (live nav grid, perimeter interaction points, predicted hazard, A* path) |
 | `Esc` | Close active modal/drawer, exit observation mode, stop camera follow, or clear selection |
-| `Touch / Orbit` button (narrow screens) | Toggle 1-finger touch between tool interaction and safe camera orbit |
 
-## Scenario: Sleeping Mountain (`192 × 192 × 64`)
+## Campaign Systems Overview
 
-- **Square Miniature Island:** `192 × 192` horizontal footprint (`576` chunks of `16³` voxels), exposed geological cross-section strata, stylized faceted clouds, waterfalls & whitewater foam at elevation drops, and mathematically centered orthographic camera framing across `1920×1080`, `1440×900`, `1280×720`, and `430×932` portrait mobile.
-- **NW Volcanic Massif:** Stepped dark basalt slopes, flanking rocky spurs, and an eroded SE caldera saddle directing lava toward the central river valley.
-- **Hydrology & 4 Bridges:** An upper mountain spring feeds a winding central river, an eastern alpine lake, a secondary eastern brook, and a southern reed lagoon draining off the southern edge, crossed by 4 destructible voxel bridges (`Old Mill Bridge`, `North Creek Crossing`, `East Brook Span`, `South Reed Bridge`).
-- **Expanded Village & Natural Refuges:** 32 persistent sculpted villagers and 26 wildlife creatures inhabiting 12 residential cottages, 2 storehouses, 1 barn, and 5 genuine-lifecycle farm plots, surrounded by ~155 multi-species trees (with gradual sapling renewal) and three undeveloped high-ground refuge regions.
+### 1. The First Ten & Generational Demographics (`src/civilization/demographics.ts`, `civilization.ts`)
+- Begins in Year 1 with **10 founders** (5 male, 5 female, varied adult ages, distinct appearances, personalities, and founder lineages) beside `Founders' Hearth` in an untouched wilderness with wild berry groves, forests, shallow river fords, freshwater lakes, and mineral veins (`Clay`, `Copper Ore`, `Iron Ore`, `Coal`).
+- **Five Life Stages:** `Infant (0–3)`, `Child (4–11)`, `Adolescent (12–17)`, `Adult (18–57)`, and `Elder (58+)` with visibly scaled non-blocky silhouettes, silvering hair, elder posture stoop, age-appropriate metabolism, and dependency rules (children attend schools or stay near home rather than performing adult heavy labor; elders accelerate community knowledge).
+- **Autonomous Households, Bottleneck Recovery & Family Trees:** Eligible adults autonomously form households and welcome children when nutrition, shelter, and safety permit — explicitly supporting multi-generational recovery even from **two surviving opposite-sex adults** after a catastrophe, while allowing honest extinction (`The Valley Fell Quiet`) with zero artificial respawning when demographic recovery is impossible. Every ancestor is preserved in `ancestryArchive` for interactive multi-generation **Family Tree** exploration.
+- **Classic Sandbox Mode:** The 32-villager pre-built valley village remains selectable at any time via the World Menu (`Classic Village Sandbox (32)`).
 
-## Key Systems
+### 2. Seven Technological Eras & Data-Driven Discovery (`src/civilization/technology.ts`)
+Civilization advances only when genuine technological, demographic, architectural, and energy prerequisites are met (never on a timer):
+1. **Era I — The Founding Age:** Controlled fire, stone tools, woodworking, botanical observation; campfires, lean-tos, timber huts, wild foraging.
+2. **Era II — The Agricultural Age:** Crop cultivation, pottery granaries, wells & irrigation; cultivated farms, cottages, harvest barns.
+3. **Era III — The Age of Settlements:** Masonry brick kilns, copper smithing, organized roadways & river bridges; stone houses, workshops, smithies, storehouses.
+4. **Era IV — The Age of Kingdoms:** Iron metallurgy, mechanical watermills, formal academies, civic sanitation; guild manors, mines, libraries, schools, clinics.
+5. **Era V — The Industrial Age:** Steam & coal power, industrial manufacturing, rail logistics; coal power plants, brick factories, tenements, warehouses, transit hubs (introducing industrial pollution challenges).
+6. **Era VI — The Modern Age:** Electrical power grids, modern medicine & water filtration, computing & universities; mid-rise apartments, water treatment plants, hospitals, universities.
+7. **Era VII — The Age of Tomorrow:** High-efficiency solar spires, automated vertical hydroponics, arcology engineering, and planetary stewardship; luminous tapered Eco-Towers with living sky-gardens. Sustaining a thriving, sheltered, 75%+ clean-powered, ecologically healthy Era VII city across historical years achieves **The Age of Tomorrow** victory (with optional **Post-Victory Sandbox** continuation).
 
-- **Authoritative Physical Economy & Agriculture (`civilization.ts`, `utilityAI.ts`):** Every storehouse, barn, emergency camp, villager pack, and salvage deposit holds a physical local inventory (`food`, `wood`, `stone`) with transactional transfers and reservations — global village reserves are purely derived aggregates. Farms progress through real crop stages (`uncultivated → planted → growing → mature → damaged`) requiring villagers to plant, tend, harvest, and haul food to reachable storage. Harvesting is material-faithful (trees → wood; rock/rubble/basalt → stone; never timber from volcanic rock), and destroyed storehouses drop physical salvage deposits.
-- **Explicit Interaction Points & Separated Static/Dynamic Navigation (`navigation.ts`):** Structures expose navigable perimeter interaction points (`entrance`, `loading`, `work`, `access`) rather than blocked centers. Static terrain walkability is strictly separated from dynamic flood/lava obstruction (`fluidRevision`-tracked), so drained floodplains recover walkability automatically without full terrain edits. Bridge continuity checks deck elevation against actual water surface height (not riverbed depth), diagonal corner-cutting is blocked, and a downhill `predictedHazard` field guides evacuation away from oncoming lava channels.
-- **Interruptible Utility AI, Social Life & Staged Recovery (`utilityAI.ts`, `civilization.ts`):** Villagers evaluate actions & reachable targets jointly, continuously reconsider routine tasks under critical thirst/hunger/fatigue, track live social partners (canceling if a partner walks away), scout meaningful refuges into shared `CommunityKnowledge`, record personal histories, and run a lightweight physical vertical controller (gravity/falling into newly carved craters, fall injury, water wading slowdown). Recovery projects progress through honest physical stages (`site_prep → delivering → foundation → frame → roof → completed`) requiring physical delivery of **both** wood and stone, supporting multiple disconnected communities and honest settlement statuses (`Stable`, `Alert`, `Evacuating`, `Displaced`, `Isolated`, `Struggling`, `Recovering`, `Relocated`, `Declining`, `Abandoned`).
-- **Sculpted Characters & Grounded Visuals (`CharacterMesher.ts`, `CharacterRenderer.ts`, `FluidRenderer.ts`):** Smooth `LatheGeometry` articulated characters with render-frame interpolation, blended joint transitions, activity-driven tool visuals, physically grounded village props that drop/clear when terrain beneath is destroyed, and dirty-tracked fluid rendering with zero rebuilds while paused or static.
-- **Transactional Persistence (`v3` Schema):** Non-mutating `exportSave()` and fully transactional `importSave()` (validates RLE voxel volume, fluid/heat arrays, volcano, and civilization structures into staging buffers before committing — malformed or legacy `v1`/`v2` payloads never corrupt or overwrite the live world).
+### 3. Physical Production Chains, Infrastructure & Destructibility (`src/world/structures.ts`, `planner.ts`)
+- **10 Physical Resources & Recipes:** `Food`, `Wood`, `Stone`, `Clay`, `Bricks`, `Ore`, `Metal`, `Fuel`, `Machinery`, and `Electronics` stored in physical per-building inventories (`LocalInventory`) and processed via connected workshops, smithies, watermills, and powered factories.
+- **Live Power, Water & Ecology Grids:** Destroying a power plant or severing bridges causes immediate physical consequences — electrical grids enter `Power Grid Deficit`, powered factories and vertical farms lose power, nighttime building windows go dark, chimney smoke halts on idle facilities, and survivors evacuate and rebuild.
+- **100% Micro-Voxel Destructibility:** All 30 structure blueprints across all 7 eras are built voxel-by-voxel into `VoxelWorld` and fracture into physical debris under impacts, earthquakes, floods, and volcanic eruptions.
 
 ## Simulation Simplifications & Known Limitations
 
-- **Surface Fluids Only:** Water and lava use a 2.5D column heightfield flux solver over top solid ground height; subterranean caves and aquifers are not simulated.
-- **Bounded Local Support:** Structural collapse evaluates bounded local connected components (`<= 340` voxels per pass) to maintain smooth interactive frame rates.
-- **Hybrid Navigation:** Long-range pathfinding uses a `2 × 2` voxel coarse grid (`96 × 96` nodes) paired with fine-resolution continuous movement validation and explicit perimeter interaction points.
-- **Persistence:** Transient mid-air debris particles are not serialized; live world state is never mutated during save export.
+- **Multi-Timescale Pacing:** Physical simulation runs at a deterministic 20 Hz (`FIXED_DT = 0.05s`), while historical time maps `60` sim-seconds per day and `30` sim-seconds per historical year (`1` year/second at `30×` Historical Acceleration) so centuries of generational evolution are playable in a single browser session.
+- **3-Tier Population LOD:** Up to `84` priority outdoor citizens (selected citizen, founders, active workers, evacuees) animate with full articulated multi-joint rigs; additional outdoor citizens (`85..200+`) render via a 2-draw-call `InstancedMesh` figurine crowd; high-density urban residents (`150..360`) can occupy intact apartments/eco-towers while still consuming real food/water and evacuating outdoors immediately upon danger.
+- **Surface Fluids & Bounded Support:** Water and lava use a 2.5D heightfield flux solver; structural collapse evaluates bounded local voxel clusters (`<= 340` voxels/pass) to preserve high frame rates.
 
 ## Documentation
 

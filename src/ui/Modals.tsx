@@ -2,6 +2,7 @@ import React from 'react';
 import { X } from 'lucide-react';
 import type { GameController } from '@/app/GameController';
 import { useGameStore } from '@/app/gameStore';
+import { ERA_DEFS } from '@/civilization/technology';
 import type { GraphicsQuality } from '@/core/types';
 
 interface Props {
@@ -21,14 +22,16 @@ export const Modals: React.FC<Props> = ({ controller }) => {
 
   const resetConfirmOpen = useGameStore((s) => s.resetConfirmOpen);
   const setResetConfirmOpen = useGameStore((s) => s.setResetConfirmOpen);
+  const pendingResetMode = useGameStore((s) => s.pendingResetMode);
+  const setPendingResetMode = useGameStore((s) => s.setPendingResetMode);
 
   return (
     <>
-      {/* Chronicle Journal Drawer */}
+      {/* Historical Chronicle Drawer */}
       {journalOpen && (
         <aside className="panel drawer-right hud-interactive" aria-label="Chronicle journal">
           <div className="drawer-header">
-            <span className="drawer-title">Chronicle</span>
+            <span className="drawer-title">Historical Chronicle</span>
             <button
               className="icon-btn"
               style={{ height: 30, minWidth: 30, padding: 0 }}
@@ -42,32 +45,35 @@ export const Modals: React.FC<Props> = ({ controller }) => {
             {journal.length === 0 ? (
               <p style={{ color: 'var(--text-muted)', fontSize: 13 }}>No events recorded yet.</p>
             ) : (
-              journal.map((entry) => (
-                <button
-                  key={entry.id}
-                  className="journal-entry"
-                  onClick={() => {
-                    if (entry.worldX !== undefined && entry.worldZ !== undefined) {
-                      controller?.focusLocation(entry.worldX, entry.worldZ);
-                    }
-                  }}
-                >
-                  <div className="journal-meta">
-                    <span>
-                      Day {entry.day} • {entry.timeOfDay}
-                    </span>
-                    <span style={{ textTransform: 'uppercase' }}>{entry.cause}</span>
-                  </div>
-                  <div className="journal-title">{entry.title}</div>
-                  <div className="journal-detail">{entry.detail}</div>
-                </button>
-              ))
+              journal.map((entry) => {
+                const ed = ERA_DEFS[entry.era] ?? ERA_DEFS.founding;
+                return (
+                  <button
+                    key={entry.id}
+                    className="journal-entry"
+                    onClick={() => {
+                      if (entry.worldX !== undefined && entry.worldZ !== undefined) {
+                        controller?.focusLocation(entry.worldX, entry.worldZ);
+                      }
+                    }}
+                  >
+                    <div className="journal-meta">
+                      <span>
+                        Year {entry.year ?? 1} • Era {ed.roman}
+                      </span>
+                      <span style={{ textTransform: 'uppercase' }}>{entry.category ?? entry.cause}</span>
+                    </div>
+                    <div className="journal-title">{entry.title}</div>
+                    <div className="journal-detail">{entry.detail}</div>
+                  </button>
+                );
+              })
             )}
           </div>
         </aside>
       )}
 
-      {/* Settings Drawer */}
+      {/* Settings & Telemetry Drawer */}
       {settingsOpen && (
         <aside className="panel drawer-right hud-interactive" aria-label="Settings">
           <div className="drawer-header">
@@ -137,6 +143,26 @@ export const Modals: React.FC<Props> = ({ controller }) => {
             </div>
 
             <div className="setting-row">
+              <label htmlFor="chk-autoslow">Auto-Slow on Major Disasters</label>
+              <input
+                id="chk-autoslow"
+                type="checkbox"
+                checked={settings.autoSlowOnDisaster}
+                onChange={(e) => updateSettings({ autoSlowOnDisaster: e.target.checked })}
+              />
+            </div>
+
+            <div className="setting-row">
+              <label htmlFor="chk-autoevents">Autonomous World Events</label>
+              <input
+                id="chk-autoevents"
+                type="checkbox"
+                checked={settings.autonomousEvents}
+                onChange={(e) => updateSettings({ autonomousEvents: e.target.checked })}
+              />
+            </div>
+
+            <div className="setting-row">
               <label htmlFor="chk-reduced">Reduced Motion (No Shake)</label>
               <input
                 id="chk-reduced"
@@ -176,16 +202,43 @@ export const Modals: React.FC<Props> = ({ controller }) => {
               />
             </div>
 
+            {/* Explicitly Badged Developer Scenario Verification Controls */}
+            <div className="section-card" style={{ marginTop: 6 }}>
+              <div className="section-heading">Scenario Verification [DEV]</div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                <button
+                  className="icon-btn"
+                  style={{ fontSize: 11, height: 30 }}
+                  onClick={() => controller?.devBottleneckTwoSurvivors()}
+                >
+                  [DEV] 2 Survivors
+                </button>
+                <button
+                  className="icon-btn"
+                  style={{ fontSize: 11, height: 30 }}
+                  onClick={() => controller?.devJumpToEra('settlements')}
+                >
+                  [DEV] Era III Town
+                </button>
+                <button
+                  className="icon-btn"
+                  style={{ fontSize: 11, height: 30 }}
+                  onClick={() => controller?.devJumpToEra('industrial')}
+                >
+                  [DEV] Era V Industry
+                </button>
+                <button
+                  className="icon-btn"
+                  style={{ fontSize: 11, height: 30 }}
+                  onClick={() => controller?.devJumpToEra('tomorrow')}
+                >
+                  [DEV] Era VII Future
+                </button>
+              </div>
+            </div>
+
             {summary && (
-              <div
-                style={{
-                  marginTop: 10,
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  background: 'rgba(33, 38, 33, 0.6)',
-                  border: '1px solid var(--border)',
-                }}
-              >
+              <div className="section-card">
                 <div className="inspector-kv">
                   <span>Island Volume</span>
                   <strong>
@@ -209,22 +262,9 @@ export const Modals: React.FC<Props> = ({ controller }) => {
                   <strong>{summary.activeDebrisCount}</strong>
                 </div>
                 <div className="inspector-kv">
-                  <span>Intact Shelters</span>
+                  <span>Buildings / Projects</span>
                   <strong>
-                    {summary.intactBuildings} / {summary.totalBuildings}
-                  </strong>
-                </div>
-                <div className="inspector-kv">
-                  <span>Communities / Projects</span>
-                  <strong>
-                    {summary.communityCount} • {summary.activeProjects}
-                  </strong>
-                </div>
-                <div className="inspector-kv">
-                  <span>Village Reserves</span>
-                  <strong>
-                    {Math.floor(summary.stocks.food)}F • {Math.floor(summary.stocks.wood)}W •{' '}
-                    {Math.floor(summary.stocks.stone)}S
+                    {summary.intactBuildings} • {summary.activeProjects} active
                   </strong>
                 </div>
               </div>
@@ -233,23 +273,54 @@ export const Modals: React.FC<Props> = ({ controller }) => {
         </aside>
       )}
 
-      {/* Explicit Reset Confirmation Dialog */}
+      {/* Scenario / Reset Confirmation Dialog */}
       {resetConfirmOpen && (
         <div className="modal-backdrop hud-interactive" role="dialog" aria-modal="true" aria-labelledby="reset-title">
           <div className="panel modal-card">
-            <h2 id="reset-title" className="drawer-title" style={{ margin: '0 0 8px' }}>
-              Reset Sleeping Mountain?
+            <h2 id="reset-title" className="drawer-title" style={{ margin: '0 0 10px' }}>
+              Begin New World?
             </h2>
+            <div className="segmented" style={{ width: '100%', marginBottom: 12 }}>
+              <button
+                style={{ flex: 1, padding: '7px 10px' }}
+                className={pendingResetMode === 'campaign' ? 'active' : ''}
+                onClick={() => setPendingResetMode('campaign')}
+              >
+                The First Ten (Campaign)
+              </button>
+              <button
+                style={{ flex: 1, padding: '7px 10px' }}
+                className={pendingResetMode === 'sandbox' ? 'active' : ''}
+                onClick={() => setPendingResetMode('sandbox')}
+              >
+                Classic Sandbox (32)
+              </button>
+            </div>
             <p style={{ margin: '0 0 16px', color: 'var(--text-secondary)', lineHeight: 1.5, fontSize: 13 }}>
-              This restores the diorama to Day 1 before any terrain edits, lava deposits, or
-              civilization changes. Saved snapshots in your browser are kept intact.
+              {pendingResetMode === 'campaign'
+                ? 'Starts in Year 1 with ten founders around a single campfire in an untouched wilderness. Saved snapshots remain intact.'
+                : 'Starts with 32 villagers in an established valley village beneath Sleeping Mountain. Saved snapshots remain intact.'}
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <button className="icon-btn" onClick={() => setResetConfirmOpen(false)}>
                 Cancel
               </button>
-              <button className="action-btn" onClick={() => controller?.resetWorld()}>
-                Reset World
+              <button
+                className="icon-btn"
+                onClick={() =>
+                  controller?.startScenario(
+                    pendingResetMode,
+                    ((controller?.engine.seed ?? 42071) + 137) >>> 0
+                  )
+                }
+              >
+                New Seed
+              </button>
+              <button
+                className="primary-gold-btn"
+                onClick={() => controller?.startScenario(pendingResetMode)}
+              >
+                Start World
               </button>
             </div>
           </div>

@@ -1,10 +1,41 @@
-export type ToolId = 'inspect' | 'impact' | 'carve' | 'rain' | 'quake' | 'volcano';
+export type ScenarioMode = 'campaign' | 'sandbox';
+
+export type ToolId =
+  | 'inspect'
+  | 'terraform'
+  | 'carve'
+  | 'rain'
+  | 'nurture'
+  | 'impact'
+  | 'quake'
+  | 'volcano';
+
+export type EraId =
+  | 'founding'
+  | 'agricultural'
+  | 'settlements'
+  | 'kingdoms'
+  | 'industrial'
+  | 'modern'
+  | 'tomorrow';
+
+export type CampaignState =
+  | 'intro'
+  | 'developing'
+  | 'struggling'
+  | 'recovery'
+  | 'victory'
+  | 'post_victory'
+  | 'extinction';
 
 export type VolcanoPhase = 'DORMANT' | 'UNREST' | 'ERUPTING' | 'FLOWING' | 'QUIESCENT';
 
 export type SettlementStatus =
+  | 'Founding'
   | 'Stable'
   | 'Growing'
+  | 'Prospering'
+  | 'Golden Age'
   | 'Alert'
   | 'Evacuating'
   | 'Displaced'
@@ -17,17 +48,33 @@ export type SettlementStatus =
 
 export type JournalCause = 'player' | 'nature' | 'inhabitants';
 
+export type JournalCategory =
+  | 'founding'
+  | 'birth'
+  | 'death'
+  | 'discovery'
+  | 'era'
+  | 'construction'
+  | 'disaster'
+  | 'society'
+  | 'ending';
+
 export interface JournalEntry {
   id: string;
   tick: number;
   day: number;
+  year: number;
+  era: EraId;
   timeOfDay: string;
   type: string;
+  category?: JournalCategory;
   title: string;
   detail: string;
   cause: JournalCause;
   worldX?: number;
   worldZ?: number;
+  personIds?: string[];
+  structureId?: string;
 }
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';
@@ -43,6 +90,8 @@ export interface GameSettings {
   cameraTouchMode: 'interact' | 'camera';
   debugOverlay: boolean;
   cinematicCamera: boolean;
+  autoSlowOnDisaster: boolean;
+  autonomousEvents: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -56,6 +105,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   cameraTouchMode: 'interact',
   debugOverlay: false,
   cinematicCamera: false,
+  autoSlowOnDisaster: true,
+  autonomousEvents: true,
 };
 
 export interface InteractionPoint {
@@ -64,10 +115,46 @@ export interface InteractionPoint {
   kind: 'entrance' | 'loading' | 'work' | 'access';
 }
 
+export type ResourceKind =
+  | 'food'
+  | 'wood'
+  | 'stone'
+  | 'clay'
+  | 'bricks'
+  | 'ore'
+  | 'metal'
+  | 'fuel'
+  | 'machinery'
+  | 'electronics';
+
+export type CarryKind = 'none' | ResourceKind;
+
 export interface LocalInventory {
   food: number;
   wood: number;
   stone: number;
+  clay: number;
+  bricks: number;
+  ore: number;
+  metal: number;
+  fuel: number;
+  machinery: number;
+  electronics: number;
+}
+
+export function createEmptyInventory(init?: Partial<LocalInventory>): LocalInventory {
+  return {
+    food: init?.food ?? 0,
+    wood: init?.wood ?? 0,
+    stone: init?.stone ?? 0,
+    clay: init?.clay ?? 0,
+    bricks: init?.bricks ?? 0,
+    ore: init?.ore ?? 0,
+    metal: init?.metal ?? 0,
+    fuel: init?.fuel ?? 0,
+    machinery: init?.machinery ?? 0,
+    electronics: init?.electronics ?? 0,
+  };
 }
 
 export type CropStage = 'uncultivated' | 'planted' | 'growing' | 'mature' | 'damaged';
@@ -78,9 +165,40 @@ export interface FarmData {
   yieldReady: number; // harvestable food units when mature
   moisture: number; // 0..1
   tendedBonus: number;
+  irrigated?: boolean;
 }
 
-export type StructureKind = 'cottage' | 'storehouse' | 'barn' | 'bridge' | 'farm' | 'camp' | 'well';
+export type StructureKind =
+  | 'camp'
+  | 'hut'
+  | 'cottage'
+  | 'stone_house'
+  | 'manor'
+  | 'tenement'
+  | 'apartment'
+  | 'arcology'
+  | 'farm'
+  | 'vertical_farm'
+  | 'storehouse'
+  | 'barn'
+  | 'granary'
+  | 'warehouse'
+  | 'workshop'
+  | 'smithy'
+  | 'mine'
+  | 'factory'
+  | 'watermill'
+  | 'power_plant'
+  | 'solar_spire'
+  | 'well'
+  | 'water_treatment'
+  | 'clinic'
+  | 'hospital'
+  | 'school'
+  | 'library'
+  | 'university'
+  | 'transit_hub'
+  | 'bridge';
 
 export type StructureState = 'intact' | 'damaged' | 'ruined' | 'under_construction';
 
@@ -88,6 +206,9 @@ export interface StructureData {
   id: string;
   name: string;
   kind: StructureKind;
+  era: EraId;
+  builtYear: number;
+  isLandmark?: boolean;
   minX: number;
   minY: number;
   minZ: number;
@@ -106,15 +227,26 @@ export interface StructureData {
   stoneInvested: number;
   woodRequired: number;
   stoneRequired: number;
+  extraKindRequired?: ResourceKind;
+  extraRequired?: number;
+  extraInvested?: number;
   variant: number;
-  /** Physical local inventory (storehouses, barns, camps) */
+  /** Physical local inventory */
   inventory: LocalInventory;
   /** Reserved outgoing withdrawals to prevent double-consumption */
   reservedOut: LocalInventory;
   /** Validated navigable perimeter interaction positions */
   interactionPoints: InteractionPoint[];
-  /** Genuine agricultural lifecycle state for farms */
+  /** Genuine agricultural lifecycle state for farms & vertical farms */
   farm?: FarmData;
+  /** Utility & production runtime state */
+  powerDemand: number;
+  powerOutput: number;
+  powered: boolean;
+  waterOutput: number;
+  activeRecipeId?: string | null;
+  recipeProgress?: number;
+  occupantCount?: number;
 }
 
 export interface SalvageDeposit {
@@ -122,7 +254,7 @@ export interface SalvageDeposit {
   x: number;
   y: number;
   z: number;
-  kind: 'wood' | 'stone' | 'food';
+  kind: ResourceKind;
   amount: number;
   reservedBy: string | null;
   sourceLabel: string;
@@ -143,7 +275,8 @@ export interface ConstructionProject {
   id: string;
   structureId: string;
   name: string;
-  kind: 'camp' | 'cottage' | 'storehouse' | 'farm' | 'repair_structure' | 'repair_bridge' | 'rebuild_bridge';
+  kind: StructureKind | 'repair_structure' | 'repair_bridge' | 'rebuild_bridge';
+  targetEra: EraId;
   stage: ConstructionStage;
   x: number;
   z: number;
@@ -152,10 +285,14 @@ export interface ConstructionProject {
   originZ: number;
   width: number;
   depth: number;
+  height: number;
   woodRequired: number;
   stoneRequired: number;
   woodDelivered: number;
   stoneDelivered: number;
+  extraKind?: ResourceKind;
+  extraRequired?: number;
+  extraDelivered?: number;
   workRequired: number;
   workDone: number;
   assignedWorkerIds: string[];
@@ -165,14 +302,46 @@ export interface ConstructionProject {
 
 export interface KnowledgeEntry {
   key: string;
-  kind: 'water' | 'forest' | 'stone' | 'refuge' | 'crossing' | 'hazard';
+  kind: 'water' | 'forest' | 'stone' | 'ore' | 'clay' | 'berries' | 'refuge' | 'crossing' | 'hazard';
   x: number;
   z: number;
   discoveredTick: number;
   discoveredBy: string;
 }
 
-export type VillagerRole = 'forager' | 'builder' | 'farmer' | 'scout';
+export interface KnowledgePools {
+  survival: number;
+  agriculture: number;
+  engineering: number;
+  science: number;
+  institutional: number;
+}
+
+export type TechStatus = 'unknown' | 'discoverable' | 'researching' | 'discovered' | 'degraded';
+
+export type BiologicalSex = 'male' | 'female';
+export type LifeStage = 'infant' | 'child' | 'adolescent' | 'adult' | 'elder';
+
+export type VillagerRole =
+  | 'child_dependent'
+  | 'forager'
+  | 'builder'
+  | 'farmer'
+  | 'scout'
+  | 'craftsman'
+  | 'miner'
+  | 'engineer'
+  | 'researcher'
+  | 'healer';
+
+export interface VillagerSkills {
+  farming: number;
+  building: number;
+  crafting: number;
+  mining: number;
+  research: number;
+  medicine: number;
+}
 
 export type VillagerHealthStatus = 'alive' | 'incapacitated' | 'deceased';
 
@@ -186,11 +355,19 @@ export type VillagerActivity =
   | 'seeking_water'
   | 'eating'
   | 'resting'
+  | 'foraging_berries'
   | 'gathering_wood'
   | 'gathering_stone'
+  | 'gathering_clay'
+  | 'mining_ore'
+  | 'mining_fuel'
   | 'farming'
   | 'planting'
   | 'harvesting'
+  | 'crafting'
+  | 'researching'
+  | 'studying'
+  | 'healing'
   | 'salvaging'
   | 'delivering'
   | 'fetching_material'
@@ -199,17 +376,19 @@ export type VillagerActivity =
   | 'scouting'
   | 'regrouping'
   | 'socializing'
+  | 'caring'
   | 'trapped';
 
 export type HairStyle = 'crop' | 'bob' | 'bun' | 'braids' | 'wavy' | 'curly';
-export type GarmentStyle = 'tunic' | 'apron' | 'cloak' | 'skirt';
-export type HatStyle = 'none' | 'straw' | 'hood' | 'cap' | 'headband';
+export type GarmentStyle = 'tunic' | 'apron' | 'cloak' | 'skirt' | 'workwear' | 'modern' | 'tomorrow';
+export type HatStyle = 'none' | 'straw' | 'hood' | 'cap' | 'headband' | 'hardhat' | 'visor';
 
 export interface VillagerAppearance {
   tunicColor: string;
   accentColor: string;
   trouserColor: string;
   hairColor: string;
+  originalHairColor?: string;
   skinColor: string;
   hairStyle: HairStyle;
   garmentStyle: GarmentStyle;
@@ -236,12 +415,59 @@ export interface FailedTargetMemory {
 
 export interface VillagerHistoryNote {
   day: number;
+  year?: number;
   text: string;
+}
+
+export interface HouseholdData {
+  id: string;
+  name: string;
+  headIds: string[];
+  memberIds: string[];
+  homeId: string | null;
+  formedYear: number;
+}
+
+export interface HistoricalPersonRecord {
+  id: string;
+  name: string;
+  sex: BiologicalSex;
+  isFounder: boolean;
+  generation: number;
+  founderIds: string[];
+  birthYear: number;
+  deathYear: number | null;
+  deathCause: string | null;
+  motherId: string | null;
+  fatherId: string | null;
+  partnerId: string | null;
+  childIds: string[];
+  householdId: string | null;
+  peakRole: VillagerRole;
+  appearance: VillagerAppearance;
+  notableEvents: string[];
 }
 
 export interface VillagerData {
   id: string;
   name: string;
+  sex: BiologicalSex;
+  ageYears: number;
+  birthYear: number;
+  deathYear: number | null;
+  deathCause: string | null;
+  lifeStage: LifeStage;
+  isFounder: boolean;
+  generation: number;
+  founderIds: string[];
+  motherId: string | null;
+  fatherId: string | null;
+  partnerId: string | null;
+  childIds: string[];
+  householdId: string | null;
+  birthCooldownYears: number;
+  education: number; // 0..1
+  skills: VillagerSkills;
   role: VillagerRole;
   status: VillagerHealthStatus;
   x: number;
@@ -255,6 +481,8 @@ export interface VillagerData {
   vy: number;
   grounded: boolean;
   inWaterDepth: number;
+  insideStructureId: string | null;
+  simLod: 'high' | 'reduced' | 'occupied';
   facing: number;
   targetFacing: number;
   speed: number;
@@ -264,12 +492,13 @@ export interface VillagerData {
   health: number; // 0..100
   fear: number; // 0..100
   injured: boolean;
+  diseased: boolean;
   homeId: string | null;
-  carryingKind: 'none' | 'wood' | 'stone' | 'food';
+  carryingKind: CarryKind;
   carryingAmount: number;
-  /** Reserved withdrawal source (if fetching food/material from a storehouse) */
+  /** Reserved withdrawal source */
   reservedStoreId: string | null;
-  reservedStoreKind: 'none' | 'wood' | 'stone' | 'food';
+  reservedStoreKind: CarryKind;
   reservedStoreAmount: number;
   activity: VillagerActivity;
   actionPhase: ActionPhase;
@@ -336,12 +565,39 @@ export interface WildlifeData {
 }
 
 /** Derived aggregate view of physical local inventories across reachable/intact storage */
-export interface VillageStocks {
-  food: number;
-  wood: number;
-  stone: number;
+export interface VillageStocks extends LocalInventory {
   reservedWood: number;
   reservedStone: number;
+}
+
+export interface EnvironmentMetrics {
+  forestCover: number; // 0..100
+  soilFertility: number; // 0..100
+  pollution: number; // 0..100
+  waterQuality: number; // 0..100
+  ecologicalHealth: number; // 0..100
+  droughtActive: boolean;
+  diseaseActive: boolean;
+}
+
+export interface InfrastructureMetrics {
+  powerProduced: number;
+  powerConsumed: number;
+  renewablePowerRatio: number; // 0..1
+  waterCapacity: number;
+  waterDemand: number;
+  healthcareCapacity: number;
+  educationCapacity: number;
+  logisticsBonus: number; // >= 1.0
+}
+
+export interface PopulationHistorySample {
+  year: number;
+  population: number;
+  era: EraId;
+  births: number;
+  deaths: number;
+  ecologicalHealth: number;
 }
 
 export interface SelectionTarget {
@@ -361,6 +617,12 @@ export interface VolcanoStatusSummary {
 }
 
 export interface SimSummary {
+  scenarioMode: ScenarioMode;
+  campaignState: CampaignState;
+  era: EraId;
+  eraName: string;
+  eraIndex: number; // 1..7
+  year: number;
   tick: number;
   day: number;
   timeOfDay: number;
@@ -371,7 +633,17 @@ export interface SimSummary {
   volcano: VolcanoStatusSummary;
   populationAlive: number;
   populationInitial: number;
+  populationPeak: number;
   populationDeceased: number;
+  birthsTotal: number;
+  deathsTotal: number;
+  householdsCount: number;
+  maxGeneration: number;
+  ageDistribution: Record<LifeStage, number>;
+  discoveredTechCount: number;
+  totalTechCount: number;
+  activeResearchName: string | null;
+  activeResearchProgress: number; // 0..1
   wildlifeAlive: number;
   shelterCapacity: number;
   intactBuildings: number;
@@ -380,7 +652,11 @@ export interface SimSummary {
   communityCount: number;
   settlementStatus: SettlementStatus;
   stocks: VillageStocks;
-  weather: 'Clear' | 'Overcast' | 'Raining' | 'Ashfall';
+  environment: EnvironmentMetrics;
+  infrastructure: InfrastructureMetrics;
+  victoryHoldProgress: number; // 0..1 sustained Age of Tomorrow stability
+  activeWarning: string | null;
+  weather: 'Clear' | 'Overcast' | 'Raining' | 'Ashfall' | 'Drought' | 'Smog';
   activeDebrisCount: number;
   quakeCooldown: number;
   fps: number;

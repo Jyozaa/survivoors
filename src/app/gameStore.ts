@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type {
   GameSettings,
   JournalEntry,
+  ScenarioMode,
   SelectionTarget,
   SimSummary,
   ToolId,
@@ -9,6 +10,10 @@ import type {
 import { loadSettings, saveSettings, type SaveMetaInfo } from '@/persistence/saveSystem';
 
 export interface ToolParams {
+  terraformMode: 'raise' | 'lower';
+  terraformRadius: number;
+  terraformStrength: number;
+  nurtureRadius: number;
   impactRadius: number;
   impactStrength: number;
   carveRadius: number;
@@ -36,10 +41,15 @@ interface GameUIState {
   selection: SelectionTarget | null;
   followingVillagerId: string | null;
   observationMode: boolean;
+  progressionOpen: boolean;
+  demographicsOpen: boolean;
   journalOpen: boolean;
   settingsOpen: boolean;
   worldMenuOpen: boolean;
   resetConfirmOpen: boolean;
+  pendingResetMode: ScenarioMode;
+  familyTreePersonId: string | null;
+  extinctionModalDismissed: boolean;
   hintDismissed: boolean;
   settings: GameSettings;
   saveMeta: SaveMetaInfo;
@@ -54,10 +64,15 @@ interface GameUIState {
   setSelection: (sel: SelectionTarget | null) => void;
   setFollowingVillagerId: (id: string | null) => void;
   setObservationMode: (obs: boolean) => void;
+  setProgressionOpen: (open: boolean) => void;
+  setDemographicsOpen: (open: boolean) => void;
   setJournalOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setWorldMenuOpen: (open: boolean) => void;
-  setResetConfirmOpen: (open: boolean) => void;
+  setResetConfirmOpen: (open: boolean, mode?: ScenarioMode) => void;
+  setPendingResetMode: (mode: ScenarioMode) => void;
+  setFamilyTreePersonId: (personId: string | null) => void;
+  setExtinctionModalDismissed: (dismissed: boolean) => void;
   dismissHint: () => void;
   updateSettings: (patch: Partial<GameSettings>) => void;
   setSaveMeta: (meta: SaveMetaInfo) => void;
@@ -72,6 +87,10 @@ export const useGameStore = create<GameUIState>((set) => ({
   webglError: null,
   activeTool: 'inspect',
   toolParams: {
+    terraformMode: 'raise',
+    terraformRadius: 4.5,
+    terraformStrength: 0.7,
+    nurtureRadius: 6.5,
     impactRadius: 4.5,
     impactStrength: 0.72,
     carveRadius: 3.2,
@@ -87,10 +106,15 @@ export const useGameStore = create<GameUIState>((set) => ({
   selection: null,
   followingVillagerId: null,
   observationMode: false,
+  progressionOpen: false,
+  demographicsOpen: false,
   journalOpen: false,
   settingsOpen: false,
   worldMenuOpen: false,
   resetConfirmOpen: false,
+  pendingResetMode: 'campaign',
+  familyTreePersonId: null,
+  extinctionModalDismissed: false,
   hintDismissed: false,
   settings: loadSettings(),
   saveMeta: { exists: false },
@@ -113,13 +137,33 @@ export const useGameStore = create<GameUIState>((set) => ({
   setObservationMode: (observationMode) =>
     set({
       observationMode,
+      progressionOpen: false,
+      demographicsOpen: false,
       journalOpen: false,
       settingsOpen: false,
       worldMenuOpen: false,
     }),
+  setProgressionOpen: (progressionOpen) =>
+    set((s) => ({
+      progressionOpen,
+      demographicsOpen: progressionOpen ? false : s.demographicsOpen,
+      journalOpen: progressionOpen ? false : s.journalOpen,
+      settingsOpen: progressionOpen ? false : s.settingsOpen,
+      worldMenuOpen: progressionOpen ? false : s.worldMenuOpen,
+    })),
+  setDemographicsOpen: (demographicsOpen) =>
+    set((s) => ({
+      demographicsOpen,
+      progressionOpen: demographicsOpen ? false : s.progressionOpen,
+      journalOpen: demographicsOpen ? false : s.journalOpen,
+      settingsOpen: demographicsOpen ? false : s.settingsOpen,
+      worldMenuOpen: demographicsOpen ? false : s.worldMenuOpen,
+    })),
   setJournalOpen: (journalOpen) =>
     set((s) => ({
       journalOpen,
+      progressionOpen: journalOpen ? false : s.progressionOpen,
+      demographicsOpen: journalOpen ? false : s.demographicsOpen,
       settingsOpen: journalOpen ? false : s.settingsOpen,
       worldMenuOpen: journalOpen ? false : s.worldMenuOpen,
       unreadJournalCount: journalOpen ? 0 : s.unreadJournalCount,
@@ -127,12 +171,21 @@ export const useGameStore = create<GameUIState>((set) => ({
   setSettingsOpen: (settingsOpen) =>
     set((s) => ({
       settingsOpen,
+      progressionOpen: settingsOpen ? false : s.progressionOpen,
+      demographicsOpen: settingsOpen ? false : s.demographicsOpen,
       journalOpen: settingsOpen ? false : s.journalOpen,
       worldMenuOpen: settingsOpen ? false : s.worldMenuOpen,
     })),
   setWorldMenuOpen: (worldMenuOpen) => set({ worldMenuOpen }),
-  setResetConfirmOpen: (resetConfirmOpen) =>
-    set({ resetConfirmOpen, worldMenuOpen: false }),
+  setResetConfirmOpen: (resetConfirmOpen, mode) =>
+    set((s) => ({
+      resetConfirmOpen,
+      pendingResetMode: mode ?? s.pendingResetMode,
+      worldMenuOpen: false,
+    })),
+  setPendingResetMode: (pendingResetMode) => set({ pendingResetMode }),
+  setFamilyTreePersonId: (familyTreePersonId) => set({ familyTreePersonId }),
+  setExtinctionModalDismissed: (extinctionModalDismissed) => set({ extinctionModalDismissed }),
   dismissHint: () => set({ hintDismissed: true }),
   updateSettings: (patch) =>
     set((s) => {

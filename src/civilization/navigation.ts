@@ -1,11 +1,11 @@
 import type { InteractionPoint, StructureData } from '@/core/types';
 import type { FluidHeatSystem } from '@/simulation/fluids';
-import { MaterialId } from '@/world/materials';
+import { isBuildingMaterial, MaterialId } from '@/world/materials';
 import { VoxelWorld } from '@/world/VoxelWorld';
 import { NAV_CELL_SIZE } from '@/world/worldConfig';
 
 export const NAV_CELL = NAV_CELL_SIZE;
-export const MIN_MOVE_COST = 0.72; // Strictly <= lowest cell cost (0.75) for admissible A* heuristic
+export const MIN_MOVE_COST = 0.62; // Strictly <= lowest cell cost (0.64 paved road) for admissible A* heuristic
 export const MAX_STEP_HEIGHT = 2; // Max elevation delta between neighboring nav cells
 
 export interface NavPoint {
@@ -261,6 +261,7 @@ export class NavGrid {
         let minGround = 64;
         let maxGround = 0;
         let hasPath = false;
+        let hasPavedRoad = false;
         let hasRubble = false;
         let buildingWallCount = 0;
 
@@ -295,17 +296,22 @@ export class NavGrid {
                 hasPath = true;
               } else if (topMat === MaterialId.RUBBLE) {
                 hasRubble = true;
-              } else if (
-                topMat === MaterialId.ROOF ||
-                topMat === MaterialId.BUILDING_STONE ||
-                topMat === MaterialId.TIMBER
-              ) {
+              } else if (isBuildingMaterial(topMat)) {
                 const below = topY >= 2 ? world.getFast(cx, topY - 2, cz) : MaterialId.AIR;
                 if (below === MaterialId.BRIDGE_WOOD) {
                   bridgeDeckCount++;
                   bridgeMinY = Math.min(bridgeMinY, topY - 1);
                   bridgeMaxY = Math.max(bridgeMaxY, topY - 1);
+                } else if (
+                  (topMat === MaterialId.CONCRETE || topMat === MaterialId.BUILDING_STONE) &&
+                  topY - gy <= 1 &&
+                  below !== MaterialId.AIR &&
+                  !isBuildingMaterial(below)
+                ) {
+                  // Single-layer paved roadway painted directly over natural ground
+                  hasPavedRoad = true;
                 } else {
+                  // Building wall, foundation, or elevated roof overhang
                   buildingWallCount++;
                 }
               }
@@ -349,7 +355,8 @@ export class NavGrid {
         this.hazard[idx] = haz;
 
         let baseCost = 1.0;
-        if (isBridge) baseCost = 0.80;
+        if (isBridge) baseCost = 0.78;
+        else if (hasPavedRoad) baseCost = 0.64;
         else if (hasPath) baseCost = 0.75;
         else if (hasRubble) baseCost = 1.85;
         this.staticCost[idx] = baseCost;

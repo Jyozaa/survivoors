@@ -1,12 +1,27 @@
 import React from 'react';
-import { Crosshair, X } from 'lucide-react';
+import { Award, Crosshair, GitBranch, X, Zap } from 'lucide-react';
 import type { GameController } from '@/app/GameController';
 import { useGameStore } from '@/app/gameStore';
+import { ERA_DEFS, PRODUCTION_RECIPES } from '@/civilization/technology';
+import type { ResourceKind } from '@/core/types';
 import { getMaterial } from '@/world/materials';
 
 interface Props {
   controller: GameController | null;
 }
+
+const ALL_RESOURCES: ResourceKind[] = [
+  'food',
+  'wood',
+  'stone',
+  'clay',
+  'bricks',
+  'ore',
+  'metal',
+  'fuel',
+  'machinery',
+  'electronics',
+];
 
 function Meter({ label, value, invert = false }: { label: string; value: number; invert?: boolean }) {
   const clamped = Math.max(0, Math.min(100, Math.round(value)));
@@ -31,6 +46,7 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
   const setSelection = useGameStore((s) => s.setSelection);
   const followingId = useGameStore((s) => s.followingVillagerId);
   const observationMode = useGameStore((s) => s.observationMode);
+  const setFamilyTreePersonId = useGameStore((s) => s.setFamilyTreePersonId);
   const debugOverlay = useGameStore((s) => s.settings.debugOverlay);
   useGameStore((s) => s.summary?.tick);
 
@@ -47,22 +63,35 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
     const v = engine.civ.villagers.find((c) => c.id === selection.id);
     if (!v) return null;
     const home = v.homeId ? engine.civ.structures.find((s) => s.id === v.homeId) : null;
+    const partner = v.partnerId ? engine.civ.ancestryArchive.get(v.partnerId) : null;
     const isFollowing = followingId === v.id;
+
+    const topSkill = Object.entries(v.skills).sort((a, b) => b[1] - a[1])[0];
 
     return (
       <aside className="panel context-inspector hud-interactive" aria-label="Inhabitant inspector">
         <div className="inspector-header">
           <div>
             <div className="inspector-title">
-              {v.name} — {v.role.charAt(0).toUpperCase() + v.role.slice(1)}
+              {v.name} — {v.role.replace(/_/g, ' ')}
             </div>
             <div className="inspector-sub">
-              {v.status === 'deceased' ? 'Lost' : home ? home.name : 'Unsheltered'} •{' '}
-              {v.actionPhase.charAt(0).toUpperCase() + v.actionPhase.slice(1)}
+              {Math.floor(v.ageYears)} yrs ({v.lifeStage}) • {v.sex === 'female' ? 'F' : 'M'} •{' '}
+              {v.isFounder ? 'Founder' : `Gen ${v.generation}`}
               {v.injured ? ' • Injured' : ''}
+              {v.diseased ? ' • Ill' : ''}
             </div>
           </div>
           <div style={{ display: 'flex', gap: 4 }}>
+            <button
+              className="icon-btn"
+              style={{ height: 28, padding: '0 7px' }}
+              onClick={() => setFamilyTreePersonId(v.id)}
+              title="Open multi-generation Family Tree"
+              aria-label="Open family tree"
+            >
+              <GitBranch size={13} />
+            </button>
             {v.status !== 'deceased' && (
               <button
                 className={`icon-btn ${isFollowing ? 'active' : ''}`}
@@ -94,9 +123,15 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
           )}
         </div>
 
+        <div className="inspector-kv">
+          <span>Residence</span>
+          <strong>{home ? home.name : 'Open Camp'}</strong>
+        </div>
         <div className="inspector-kv" style={{ marginBottom: 6 }}>
-          <span>Destination</span>
-          <strong>{v.destinationLabel}</strong>
+          <span>Family</span>
+          <strong>
+            {partner ? `Partner: ${partner.name}` : 'Single'} • {v.childIds.length} children
+          </strong>
         </div>
 
         {v.status !== 'deceased' && (
@@ -106,66 +141,54 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
             <Meter label="Hunger" value={v.hunger} invert />
             <Meter label="Thirst" value={v.thirst} invert />
             {v.fear > 6 && <Meter label="Fear" value={v.fear} invert />}
-            {v.carryingKind !== 'none' && v.carryingAmount > 0 && (
-              <div className="inspector-kv" style={{ marginTop: 6 }}>
-                <span>Carrying</span>
+
+            {topSkill && topSkill[1] > 0.08 && (
+              <div className="inspector-kv" style={{ marginTop: 4 }}>
+                <span>Specialty / Edu</span>
                 <strong>
-                  {v.carryingAmount} {v.carryingKind}
+                  {topSkill[0]} {Math.round(topSkill[1] * 100)}% • Edu {Math.round(v.education * 100)}%
                 </strong>
               </div>
             )}
 
+            {v.carryingKind !== 'none' && v.carryingAmount > 0 && (
+              <div className="inspector-kv" style={{ marginTop: 3 }}>
+                <span>Carrying</span>
+                <strong>
+                  {Math.round(v.carryingAmount * 10) / 10} {v.carryingKind}
+                </strong>
+              </div>
+            )}
+
+            <button
+              className="lineage-full-btn"
+              onClick={() => setFamilyTreePersonId(v.id)}
+            >
+              <GitBranch size={13} />
+              <span>View Ancestry & Family Tree</span>
+            </button>
+
             {v.history && v.history.length > 0 && (
               <div style={{ marginTop: 8, paddingTop: 7, borderTop: '1px solid var(--border)' }}>
                 <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 3, textTransform: 'uppercase' }}>
-                  Personal History
+                  Life History
                 </div>
-                {v.history.slice(-3).reverse().map((h, i) => (
+                {v.history.slice(0, 3).map((h, i) => (
                   <div key={`${h.day}-${i}`} style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.35 }}>
-                    Day {h.day}: {h.text}
+                    Yr {h.year ?? 1}: {h.text}
                   </div>
                 ))}
               </div>
             )}
 
-            {/* Toggleable AI / Navigation Debug Breakdown */}
             {debugOverlay && (
               <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
                 <div className="inspector-kv">
-                  <span>Path / Stuck</span>
+                  <span>Path / LOD</span>
                   <strong>
-                    {v.pathStatus} ({v.path.length - v.pathIndex} wp • s:{v.stuckTicks})
+                    {v.pathStatus} ({v.path.length - v.pathIndex} wp • {v.simLod})
                   </strong>
                 </div>
-                {v.lastUtilityScores.length > 0 && (
-                  <div style={{ marginTop: 4 }}>
-                    <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 3, textTransform: 'uppercase' }}>
-                      Utility Evaluation
-                    </div>
-                    {v.lastUtilityScores.slice(0, 5).map((u, idx) => (
-                      <div key={`${u.action}-${idx}`} className="inspector-kv" style={{ fontSize: 11, padding: '1px 0' }}>
-                        <span>
-                          {u.action}
-                          {u.status === 'rejected' || u.status === 'unreachable'
-                            ? ` (${u.reason || u.status})`
-                            : ''}
-                        </span>
-                        <strong
-                          style={{
-                            color:
-                              u.status === 'chosen'
-                                ? 'var(--accent-gold)'
-                                : u.status === 'unreachable'
-                                  ? 'var(--accent-lava)'
-                                  : undefined,
-                          }}
-                        >
-                          {u.score.toFixed(2)}
-                        </strong>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
             )}
           </>
@@ -210,12 +233,21 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
       s.state === 'under_construction'
         ? `Building (${Math.round(s.buildProgress * 100)}%)`
         : s.state.charAt(0).toUpperCase() + s.state.slice(1);
+    const eraDef = ERA_DEFS[s.era] ?? ERA_DEFS.founding;
+    const activeRecipe = s.activeRecipeId
+      ? PRODUCTION_RECIPES.find((r) => r.id === s.activeRecipeId)
+      : null;
+
+    const nonZeroStock = ALL_RESOURCES.filter((k) => Math.floor(s.inventory[k]) > 0);
+
     return (
       <aside className="panel context-inspector hud-interactive" aria-label="Structure inspector">
         <div className="inspector-header">
           <div>
             <div className="inspector-title">{s.name}</div>
-            <div className="inspector-sub">{s.kind.charAt(0).toUpperCase() + s.kind.slice(1)}</div>
+            <div className="inspector-sub">
+              {s.kind.replace(/_/g, ' ')} • Era {eraDef.roman} (Built Yr {s.builtYear})
+            </div>
           </div>
           <button
             className="icon-btn"
@@ -226,28 +258,67 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
             <X size={14} />
           </button>
         </div>
+
+        {s.isLandmark && (
+          <div className="landmark-badge">
+            <Award size={12} />
+            <span>Historical Landmark</span>
+          </div>
+        )}
+
         <Meter label="Integrity" value={s.integrity * 100} />
         <div className="inspector-kv">
           <span>Condition</span>
           <strong>{stateLabel}</strong>
         </div>
+
         {s.shelterCapacity > 0 && (
           <div className="inspector-kv">
             <span>Shelter Capacity</span>
-            <strong>{s.state === 'ruined' ? 0 : s.shelterCapacity}</strong>
-          </div>
-        )}
-        {(s.kind === 'storehouse' ||
-          s.kind === 'barn' ||
-          s.kind === 'camp' ||
-          s.inventory.food + s.inventory.wood + s.inventory.stone > 0) && (
-          <div className="inspector-kv">
-            <span>Local Inventory</span>
             <strong>
-              {Math.floor(s.inventory.food)}F • {Math.floor(s.inventory.wood)}W • {Math.floor(s.inventory.stone)}S
+              {s.state === 'ruined' ? 0 : s.shelterCapacity} beds
+              {s.occupantCount ? ` (${s.occupantCount} inside)` : ''}
             </strong>
           </div>
         )}
+
+        {(s.powerDemand > 0 || s.powerOutput > 0) && (
+          <div className="inspector-kv">
+            <span>
+              <Zap size={11} style={{ verticalAlign: 'middle', marginRight: 3 }} />
+              Electricity
+            </span>
+            <strong style={{ color: s.powerDemand > 0 && !s.powered ? 'var(--accent-lava)' : undefined }}>
+              {s.powerOutput > 0
+                ? `+${s.powerOutput} MW`
+                : s.powered
+                ? `Powered (${s.powerDemand} MW)`
+                : `Unpowered (${s.powerDemand} MW)`}
+            </strong>
+          </div>
+        )}
+
+        {activeRecipe && (
+          <div className="inspector-kv">
+            <span>Active Production</span>
+            <strong>
+              {activeRecipe.name} ({Math.round((s.recipeProgress ?? 0) * 100)}%)
+            </strong>
+          </div>
+        )}
+
+        {nonZeroStock.length > 0 && (
+          <div className="inspector-kv">
+            <span>Local Inventory</span>
+            <strong>
+              {nonZeroStock
+                .slice(0, 4)
+                .map((k) => `${Math.floor(s.inventory[k])} ${k.slice(0, 4)}`)
+                .join(' • ')}
+            </strong>
+          </div>
+        )}
+
         {s.farm && (
           <>
             <div className="inspector-kv">
@@ -264,18 +335,13 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
             )}
           </>
         )}
+
         <div className="inspector-kv">
-          <span>Structure Voxels</span>
+          <span>Micro-Voxels</span>
           <strong>
             {s.currentVoxels} / {s.initialVoxels}
           </strong>
         </div>
-        {debugOverlay && (
-          <div className="inspector-kv">
-            <span>Interaction Points</span>
-            <strong>{s.interactionPoints.length}</strong>
-          </div>
-        )}
       </aside>
     );
   }
@@ -332,7 +398,7 @@ export const ContextInspector: React.FC<Props> = ({ controller }) => {
       )}
       <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
         <div className="inspector-kv">
-          <span>Village Reserves</span>
+          <span>Settlement Reserves</span>
           <strong>
             {Math.floor(stocks.food)}F • {Math.floor(stocks.wood)}W • {Math.floor(stocks.stone)}S
           </strong>

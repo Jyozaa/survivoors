@@ -4,7 +4,7 @@ import { MaterialId } from '@/world/materials';
 
 describe('survivoors utility AI, action lifecycle & navigation regressions', () => {
   it('immediately interrupts farming/work upon danger and prevents remote task completion', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     const v = engine.civ.villagers[0];
     const foodBefore = engine.civ.stocks.food;
 
@@ -33,7 +33,7 @@ describe('survivoors utility AI, action lifecycle & navigation regressions', () 
   });
 
   it('never completes drinking or harvesting remotely when route is cancelled mid-travel', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     const v = engine.civ.villagers[1];
 
     // Put villager far from water in the dry SE meadow, navigating toward distant water
@@ -59,7 +59,7 @@ describe('survivoors utility AI, action lifecycle & navigation regressions', () 
   });
 
   it('finds long cross-island paths and distinguishes budget_exceeded from unreachable', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     const nav = engine.civ.nav;
 
     // Long cross-island path from SE village (~144, 130) to Northern Ridge (~104, 24)
@@ -87,7 +87,7 @@ describe('survivoors utility AI, action lifecycle & navigation regressions', () 
   });
 
   it('strictly prevents diagonal corner cutting through blocked obstacle pinch', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     const nav = engine.civ.nav;
 
     // Clear a flat local test patch in the nav grid directly
@@ -114,7 +114,7 @@ describe('survivoors utility AI, action lifecycle & navigation regressions', () 
   });
 
   it('invalidates bridge crossing when bridge deck continuity is destroyed', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     const bridge = engine.civ.structures.find((s) => s.id === 'bldg-bridge-1')!;
     const midY = Math.round((bridge.minY + bridge.maxY) * 0.5);
 
@@ -128,7 +128,7 @@ describe('survivoors utility AI, action lifecycle & navigation regressions', () 
   });
 
   it('validates continuous movement so local avoidance cannot push villagers into lava or deep water', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     const nav = engine.civ.nav;
     const sx = 140;
     const sz = 130;
@@ -143,7 +143,7 @@ describe('survivoors utility AI, action lifecycle & navigation regressions', () 
   });
 
   it('selects reachable alternative water source when closest cove is blocked', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     // Isolate a fake water puddle inside a lava ring right next to villager, leaving real lakes reachable
     const v = engine.civ.villagers[2];
     const px = Math.floor(v.x) + 4;
@@ -168,7 +168,7 @@ describe('survivoors utility AI, action lifecycle & navigation regressions', () 
 
   it('recovery establishes valid ConstructionProjects when cottages are ruined, and allows honest abandonment', () => {
     // Case 1: Ruin all cottages while leaving safe terrain & timber -> establishes ConstructionProject & camp voxels
-    const rec = new SimulationEngine(42071);
+    const rec = new SimulationEngine(42071, 'sandbox');
     for (const s of rec.civ.structures) {
       if (s.shelterCapacity > 0) {
         for (let y = s.minY; y <= s.maxY; y++) {
@@ -188,7 +188,7 @@ describe('survivoors utility AI, action lifecycle & navigation regressions', () 
     expect(camp!.currentVoxels).toBeGreaterThan(0);
 
     // Case 2: Unrecoverable lethal lava engulfing everyone -> Abandoned with zero magic respawning
-    const doom = new SimulationEngine(42071);
+    const doom = new SimulationEngine(42071, 'sandbox');
     for (const v of doom.civ.villagers) {
       doom.fluids.injectLava(Math.floor(v.x), Math.floor(v.z), 4.0, 1.0);
       v.health = 8;

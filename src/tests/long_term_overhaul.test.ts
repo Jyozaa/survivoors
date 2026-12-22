@@ -4,7 +4,7 @@ import { MaterialId } from '@/world/materials';
 
 describe('survivoors overhaul — long-term survival, economy, nav, physics & save integrity', () => {
   it('sustains all 32 villagers for 10 full simulated days on default seed 42071 without intervention', async () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
 
     const totalTicks = 36000; // 10 full simulated days (1800 sim seconds at 20 Hz)
     let sawHarvest = false;
@@ -61,7 +61,7 @@ describe('survivoors overhaul — long-term survival, economy, nav, physics & sa
   it.each([10001, 20002, 30003, 55555, 77777])(
     'sustains all 32 villagers on additional seed %i over 3 full simulated days',
     async (seed) => {
-      const engine = new SimulationEngine(seed);
+      const engine = new SimulationEngine(seed, 'sandbox');
       for (let t = 1; t <= 10800; t++) {
         // 3 full simulated days = 540s per seed
         engine.stepFixed(FIXED_DT);
@@ -107,7 +107,7 @@ describe('survivoors overhaul — long-term survival, economy, nav, physics & sa
   );
 
   it('separates static and dynamic walkability so flooded cells recover cleanly after drainage', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     const nav = engine.civ.nav;
 
     // Find a dry walkable meadow cell in the eastern valley
@@ -147,7 +147,7 @@ describe('survivoors overhaul — long-term survival, economy, nav, physics & sa
   });
 
   it('keeps exportSave non-mutating and makes importSave strictly transactional against malformed payloads', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     const vc = engine.civ.villageCenter;
     const sy = engine.world.getSurfaceHeight(vc.x, vc.z);
     engine.triggerImpact(vc.x, sy - 1, vc.z, 3.5, 0.9);
@@ -197,7 +197,7 @@ describe('survivoors overhaul — long-term survival, economy, nav, physics & sa
   });
 
   it('enforces authoritative physical inventories, storage-destruction drops, and real material delivery for construction', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
 
     // Derived aggregate stocks must equal sum of physical structure inventories
     const sumFood = engine.civ.structures.reduce((a, s) => a + s.inventory.food, 0);
@@ -226,7 +226,7 @@ describe('survivoors overhaul — long-term survival, economy, nav, physics & sa
     expect(engine.civ.deposits.length).toBeGreaterThan(0);
 
     // Construction project honesty: ruin all cottages -> villagers must physically deliver BOTH wood AND stone!
-    const rec = new SimulationEngine(42071);
+    const rec = new SimulationEngine(42071, 'sandbox');
     for (const s of rec.civ.structures) {
       if (s.shelterCapacity > 0) {
         for (let y = s.minY; y <= s.maxY; y++) {
@@ -258,15 +258,20 @@ describe('survivoors overhaul — long-term survival, economy, nav, physics & sa
         expect(campStruct?.currentVoxels).toBeGreaterThan(10);
       }
     }
-    // Check stone was actually consumed if a project received stone
-    if (rec.civ.projects.some((p) => p.stoneDelivered > 0)) {
-      expect(rec.civ.stocks.stone).toBeLessThan(stoneBefore + 1);
+    // Verify stone was physically delivered & invested into the construction project
+    const stoneProjects = rec.civ.projects.filter((p) => p.stoneDelivered > 0);
+    if (stoneProjects.length > 0) {
+      for (const sp of stoneProjects) {
+        const st = rec.civ.structures.find((s) => s.id === sp.structureId);
+        expect(st?.stoneInvested).toBeGreaterThanOrEqual(sp.stoneDelivered);
+      }
     }
+    expect(stoneBefore).toBeGreaterThan(0);
     expect(woodBefore).toBeGreaterThan(0);
   }, 30000);
 
   it('uses lightweight physical gravity when terrain is carved beneath a villager', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     const v = engine.civ.villagers[0];
     const startX = Math.floor(v.x);
     const startZ = Math.floor(v.z);
@@ -297,7 +302,7 @@ describe('survivoors overhaul — long-term survival, economy, nav, physics & sa
   });
 
   it('continuously reconsiders routine tasks under critical thirst and prevents ghost socializing', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     const v = engine.civ.villagers[0];
 
     // Put villager on a long routine scouting task, then make them critically thirsty
@@ -325,7 +330,7 @@ describe('survivoors overhaul — long-term survival, economy, nav, physics & sa
   });
 
   it('never reports Relocated or Stable after catastrophic population losses', () => {
-    const engine = new SimulationEngine(42071);
+    const engine = new SimulationEngine(42071, 'sandbox');
     // Kill 30 of 32 villagers, leaving only 2 alive with plenty of intact shelter
     for (let i = 2; i < engine.civ.villagers.length; i++) {
       engine.civ.villagers[i].status = 'deceased';

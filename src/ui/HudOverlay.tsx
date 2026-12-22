@@ -1,14 +1,18 @@
 import React from 'react';
 import {
   Activity,
+  AlertTriangle,
+  BarChart3,
   BookOpen,
   CloudRain,
   Compass,
   Eye,
   EyeOff,
   Flame,
+  GitBranch,
   Hammer,
   Hand,
+  Layers,
   Menu,
   Mountain,
   Pause,
@@ -17,6 +21,7 @@ import {
   RotateCcw,
   Save,
   Settings,
+  Sprout,
   Upload,
   Users,
   Volume2,
@@ -24,6 +29,7 @@ import {
 } from 'lucide-react';
 import type { GameController } from '@/app/GameController';
 import { useGameStore } from '@/app/gameStore';
+import { ERA_DEFS } from '@/civilization/technology';
 import type { ToolId } from '@/core/types';
 
 interface Props {
@@ -37,15 +43,17 @@ const TOOLS: Array<{
   title: string;
   icon: React.FC<{ size?: number }>;
 }> = [
-  { id: 'inspect', label: 'Inspect', keyHint: '1', title: 'Inspect inhabitants, structures, terrain, or tap water (1)', icon: Hand },
-  { id: 'impact', label: 'Impact', keyHint: '2', title: 'Strike terrain or structures into tumbling micro-voxels (2)', icon: Hammer },
-  { id: 'carve', label: 'Carve', keyHint: '3', title: 'Drag continuously to carve channels or trenches (3)', icon: Pickaxe },
-  { id: 'rain', label: 'Rain', keyHint: '4', title: 'Hold over terrain to gather rain clouds and add water (4)', icon: CloudRain },
-  { id: 'quake', label: 'Quake', keyHint: '5', title: 'Trigger a localized tremor to destabilize slopes & spans (5)', icon: Activity },
-  { id: 'volcano', label: 'Volcano', keyHint: '6', title: 'Inspect crater state or trigger volcanic eruption (6)', icon: Flame },
+  { id: 'inspect', label: 'Inspect', keyHint: '1', title: 'Inspect citizens, lineage, buildings, or terrain (1)', icon: Hand },
+  { id: 'terraform', label: 'Earth', keyHint: '2', title: 'Raise flood levees & terraces or lower basins (2)', icon: Layers },
+  { id: 'carve', label: 'Carve', keyHint: '3', title: 'Drag to carve irrigation channels or river diversions (3)', icon: Pickaxe },
+  { id: 'rain', label: 'Rain', keyHint: '4', title: 'Hold over terrain to summon rain and replenish water (4)', icon: CloudRain },
+  { id: 'nurture', label: 'Nurture', keyHint: '5', title: 'Restore fertile soil, wild berries, saplings & clean air (5)', icon: Sprout },
+  { id: 'impact', label: 'Impact', keyHint: '6', title: 'Strike terrain or structures into tumbling micro-voxels (6)', icon: Hammer },
+  { id: 'quake', label: 'Quake', keyHint: '7', title: 'Trigger a seismic tremor across slopes & structures (7)', icon: Activity },
+  { id: 'volcano', label: 'Volcano', keyHint: '8', title: 'Inspect crater state or trigger volcanic eruption (8)', icon: Flame },
 ];
 
-const SPEEDS = [0.25, 1, 2, 5, 10];
+const SPEEDS = [0.5, 1, 4, 12, 30];
 
 export const HudOverlay: React.FC<Props> = ({ controller }) => {
   const activeTool = useGameStore((s) => s.activeTool);
@@ -56,6 +64,10 @@ export const HudOverlay: React.FC<Props> = ({ controller }) => {
   const unreadJournal = useGameStore((s) => s.unreadJournalCount);
   const observationMode = useGameStore((s) => s.observationMode);
   const setObservationMode = useGameStore((s) => s.setObservationMode);
+  const progressionOpen = useGameStore((s) => s.progressionOpen);
+  const setProgressionOpen = useGameStore((s) => s.setProgressionOpen);
+  const demographicsOpen = useGameStore((s) => s.demographicsOpen);
+  const setDemographicsOpen = useGameStore((s) => s.setDemographicsOpen);
   const journalOpen = useGameStore((s) => s.journalOpen);
   const setJournalOpen = useGameStore((s) => s.setJournalOpen);
   const settingsOpen = useGameStore((s) => s.settingsOpen);
@@ -96,24 +108,30 @@ export const HudOverlay: React.FC<Props> = ({ controller }) => {
       ? 'muted'
       : '';
 
-  const civStatus = summary?.settlementStatus ?? 'Stable';
+  const civStatus = summary?.settlementStatus ?? 'Founding';
   const civDotClass =
-    civStatus === 'Evacuating'
+    civStatus === 'Evacuating' || civStatus === 'Declining'
       ? 'danger'
-      : civStatus === 'Alert' || civStatus === 'Struggling' || civStatus === 'Recovering'
+      : civStatus === 'Alert' || civStatus === 'Struggling' || civStatus === 'Recovering' || civStatus === 'Displaced'
       ? 'warn'
       : civStatus === 'Abandoned'
       ? 'muted'
       : '';
 
+  const eraDef = summary ? ERA_DEFS[summary.era] : ERA_DEFS.founding;
+
   return (
     <div className="hud-layer">
-      {/* Top Left: Wordmark + Scenario + World Menu */}
-      <div className="top-left hud-interactive">
+      {/* Unified Responsive Top Header Row (Zero overlap at any viewport width) */}
+      <header className="top-bar-row">
+        {/* Top Left: Wordmark + Campaign Label + World Menu */}
+        <div className="top-left hud-interactive">
         <div className="panel brand-card">
           <div>
             <div className="brand-wordmark">survivoors</div>
-            <div className="brand-scenario">Sleeping Mountain</div>
+            <div className="brand-scenario">
+              {summary?.scenarioMode === 'sandbox' ? 'Classic Sandbox' : 'The First Ten'}
+            </div>
           </div>
           <div className="brand-divider" />
           <button
@@ -122,13 +140,12 @@ export const HudOverlay: React.FC<Props> = ({ controller }) => {
             onClick={() => setWorldMenuOpen(!worldMenuOpen)}
             aria-label="World menu"
             aria-expanded={worldMenuOpen}
-            title="Save, load, reset, or recenter camera"
+            title="New campaign, save, load, or recenter camera"
           >
             <Menu size={17} />
           </button>
         </div>
 
-        {/* Mobile/narrow touch camera vs interact toggle */}
         <button
           className={`icon-btn panel touch-toggle ${settings.cameraTouchMode === 'camera' ? 'active' : ''}`}
           onClick={() =>
@@ -144,12 +161,112 @@ export const HudOverlay: React.FC<Props> = ({ controller }) => {
         </button>
       </div>
 
+      {/* Top Center: Era, Historical Year, Volcano, Population & Active Warning */}
+      {summary && (
+        <div className="panel top-center hud-interactive" aria-label="Civilization status">
+          <button
+            className="era-pill-btn"
+            onClick={() => setProgressionOpen(!progressionOpen)}
+            title="Open Technological Eras & Discovery Graph (T)"
+          >
+            <span className="era-roman">ERA {eraDef.roman}</span>
+            <span>{eraDef.shortName}</span>
+          </button>
+          <div className="brand-divider" style={{ height: 16 }} />
+          <div className="status-item" title={`Day ${summary.day} • ${summary.timeString}`}>
+            <span className="status-mono">Year {summary.year}</span>
+          </div>
+          <div className="brand-divider" style={{ height: 16 }} />
+          <div className="status-item" title="Volcano state">
+            <Mountain size={14} />
+            <span className="status-pill">
+              <span className={`status-dot ${volDotClass}`} />
+              {volPhase.charAt(0) + volPhase.slice(1).toLowerCase()}
+            </span>
+          </div>
+          <div className="brand-divider" style={{ height: 16 }} />
+          <button
+            className="status-item status-btn-inline"
+            onClick={() => setDemographicsOpen(!demographicsOpen)}
+            title="Open Society, Demographics & Infrastructure (P)"
+          >
+            <Users size={14} />
+            <span className="status-mono">{summary.populationAlive}</span>
+            <span className="status-pill">
+              <span className={`status-dot ${civDotClass}`} />
+              {civStatus}
+            </span>
+          </button>
+          {summary.activeWarning && (
+            <>
+              <div className="brand-divider" style={{ height: 16 }} />
+              <span className="warning-pill" title="Active civilization challenge">
+                <AlertTriangle size={12} />
+                <span>{summary.activeWarning}</span>
+              </span>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Top Right: Eras/Tech, Society/Demographics, Chronicle, Settings, Mute */}
+      <div className="top-right hud-interactive">
+        <button
+          className={`icon-btn panel ${progressionOpen ? 'active' : ''}`}
+          onClick={() => setProgressionOpen(!progressionOpen)}
+          aria-label="Open technology and era progression"
+          title="Eras & Technology Graph (T)"
+        >
+          <GitBranch size={16} />
+          <span className="btn-label-desktop">
+            Tech {summary ? `${summary.discoveredTechCount}/${summary.totalTechCount}` : ''}
+          </span>
+        </button>
+        <button
+          className={`icon-btn panel ${demographicsOpen ? 'active' : ''}`}
+          onClick={() => setDemographicsOpen(!demographicsOpen)}
+          aria-label="Open society and demographics"
+          title="Society, Economy & Ecology (P)"
+        >
+          <BarChart3 size={16} />
+          <span className="btn-label-desktop">Society</span>
+        </button>
+        <button
+          className={`icon-btn panel ${journalOpen ? 'active' : ''}`}
+          style={{ position: 'relative' }}
+          onClick={() => setJournalOpen(!journalOpen)}
+          aria-label="Open chronicle journal"
+          title="Historical Chronicle (J)"
+        >
+          <BookOpen size={16} />
+          <span className="btn-label-desktop">Chronicle</span>
+          {unreadJournal > 0 && <span className="badge-dot" />}
+        </button>
+        <button
+          className={`icon-btn panel ${settingsOpen ? 'active' : ''}`}
+          onClick={() => setSettingsOpen(!settingsOpen)}
+          aria-label="Open settings"
+          title="Settings"
+        >
+          <Settings size={16} />
+        </button>
+        <button
+          className={`icon-btn panel ${settings.muted ? 'active' : ''}`}
+          onClick={() => updateSettings({ muted: !settings.muted })}
+          aria-label={settings.muted ? 'Unmute audio' : 'Mute audio'}
+          title={settings.muted ? 'Unmute audio' : 'Mute audio'}
+        >
+          {settings.muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+        </button>
+      </div>
+      </header>
+
       {/* World Menu Dropdown */}
       {worldMenuOpen && (
         <div className="panel dropdown-menu hud-interactive" role="menu" aria-label="World actions">
           <div className="menu-meta">
             {saveMeta.exists
-              ? `Saved: Day ${saveMeta.day ?? '?'} • ${saveMeta.populationAlive ?? 0} alive`
+              ? `Saved: Yr ${saveMeta.year ?? 1} • ${saveMeta.populationAlive ?? 0} alive`
               : 'No local snapshot saved yet'}
           </div>
           <button
@@ -160,7 +277,7 @@ export const HudOverlay: React.FC<Props> = ({ controller }) => {
               void controller?.saveWorld();
             }}
           >
-            <span>Save world snapshot</span>
+            <span>Save civilization snapshot</span>
             <Save size={15} />
           </button>
           <button
@@ -183,78 +300,27 @@ export const HudOverlay: React.FC<Props> = ({ controller }) => {
               controller?.resetCamera();
             }}
           >
-            <span>Recenter diorama view</span>
+            <span>Recenter diorama view (R)</span>
             <Compass size={15} />
           </button>
           <button
-            className="menu-item danger"
+            className="menu-item"
             role="menuitem"
-            onClick={() => setResetConfirmOpen(true)}
+            onClick={() => setResetConfirmOpen(true, 'campaign')}
           >
-            <span>Reset Sleeping Mountain</span>
+            <span>New Campaign: The First Ten</span>
             <RotateCcw size={15} />
+          </button>
+          <button
+            className="menu-item"
+            role="menuitem"
+            onClick={() => setResetConfirmOpen(true, 'sandbox')}
+          >
+            <span>Classic Village Sandbox (32)</span>
+            <Users size={15} />
           </button>
         </div>
       )}
-
-      {/* Top Center: Day/Time, Volcano State, Population & Truthful Settlement Status */}
-      {summary && (
-        <div className="panel top-center hud-interactive" aria-label="World status">
-          <div className="status-item" title="Simulation day and time">
-            <span className="status-mono">
-              Day {summary.day} • {summary.timeString}
-            </span>
-          </div>
-          <div className="brand-divider" style={{ height: 16 }} />
-          <div className="status-item" title="Volcano state">
-            <Mountain size={14} />
-            <span className="status-pill">
-              <span className={`status-dot ${volDotClass}`} />
-              {volPhase.charAt(0) + volPhase.slice(1).toLowerCase()}
-            </span>
-          </div>
-          <div className="brand-divider" style={{ height: 16 }} />
-          <div className="status-item" title="Living inhabitants and settlement condition">
-            <Users size={14} />
-            <span className="status-mono">{summary.populationAlive}</span>
-            <span className="status-pill">
-              <span className={`status-dot ${civDotClass}`} />
-              {civStatus}
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* Top Right: Journal, Settings, Mute */}
-      <div className="top-right hud-interactive">
-        <button
-          className={`icon-btn panel ${journalOpen ? 'active' : ''}`}
-          style={{ position: 'relative' }}
-          onClick={() => setJournalOpen(!journalOpen)}
-          aria-label="Open chronicle journal"
-          title="Chronicle Journal"
-        >
-          <BookOpen size={17} />
-          <span className="btn-label-desktop">Chronicle</span>
-          {unreadJournal > 0 && <span className="badge-dot" />}
-        </button>
-        <button
-          className={`icon-btn panel ${settingsOpen ? 'active' : ''}`}
-          onClick={() => setSettingsOpen(!settingsOpen)}
-          aria-label="Open settings"
-          title="Settings"
-        >
-          <Settings size={17} />
-        </button>
-        <button
-          className={`icon-btn panel ${settings.muted ? 'active' : ''}`}
-          onClick={() => updateSettings({ muted: !settings.muted })}
-          aria-label={settings.muted ? 'Unmute audio' : 'Mute audio'}
-          title={settings.muted ? 'Unmute audio' : 'Mute audio'}
-        >
-          {settings.muted ? <VolumeX size={17} /> : <Volume2 size={17} />}
-        </button>
-      </div>
 
       {/* Transient Event Toast */}
       {toast && (
@@ -264,9 +330,59 @@ export const HudOverlay: React.FC<Props> = ({ controller }) => {
         </div>
       )}
 
-      {/* Bottom Center: Contextual Tool Parameters + 6-Tool Dock + Initial Hint */}
+      {/* Bottom Center: Contextual Divine Parameters + 8-Tool Dock */}
       <div className="bottom-center hud-interactive">
-        {/* Contextual tool parameter bar (only shown for tools that use parameters) */}
+        {activeTool === 'terraform' && (
+          <div className="panel tool-popover">
+            <div className="segmented" role="group" aria-label="Shape earth mode">
+              <button
+                className={toolParams.terraformMode === 'raise' ? 'active' : ''}
+                onClick={() => setToolParam('terraformMode', 'raise')}
+              >
+                Raise Earth
+              </button>
+              <button
+                className={toolParams.terraformMode === 'lower' ? 'active' : ''}
+                onClick={() => setToolParam('terraformMode', 'lower')}
+              >
+                Lower Earth
+              </button>
+            </div>
+            <div className="slider-group">
+              <label htmlFor="terra-radius">Radius</label>
+              <input
+                id="terra-radius"
+                type="range"
+                min={2}
+                max={9}
+                step={0.5}
+                value={toolParams.terraformRadius}
+                onChange={(e) => setToolParam('terraformRadius', parseFloat(e.target.value))}
+              />
+              <span className="slider-val">{toolParams.terraformRadius.toFixed(1)}</span>
+            </div>
+          </div>
+        )}
+
+        {activeTool === 'nurture' && (
+          <div className="panel tool-popover">
+            <div className="slider-group">
+              <label htmlFor="nurture-radius">Blessing Span</label>
+              <input
+                id="nurture-radius"
+                type="range"
+                min={3}
+                max={12}
+                step={0.5}
+                value={toolParams.nurtureRadius}
+                onChange={(e) => setToolParam('nurtureRadius', parseFloat(e.target.value))}
+              />
+              <span className="slider-val">{toolParams.nurtureRadius.toFixed(1)}</span>
+            </div>
+            <span style={{ color: 'var(--text-muted)' }}>Restores soil, wild berries & saplings</span>
+          </div>
+        )}
+
         {activeTool === 'impact' && (
           <div className="panel tool-popover">
             <div className="slider-group">
@@ -416,8 +532,8 @@ export const HudOverlay: React.FC<Props> = ({ controller }) => {
           </div>
         )}
 
-        {/* Primary 6-Tool Dock */}
-        <div className="panel tool-dock" role="toolbar" aria-label="World interaction tools">
+        {/* Primary 8-Tool Divine Dock */}
+        <div className="panel tool-dock" role="toolbar" aria-label="Divine intervention tools">
           {TOOLS.map((t) => {
             const Icon = t.icon;
             const isActive = activeTool === t.id;
@@ -434,17 +550,16 @@ export const HudOverlay: React.FC<Props> = ({ controller }) => {
                 }}
               >
                 <span className="tool-key">{t.keyHint}</span>
-                <Icon size={18} />
+                <Icon size={17} />
                 <span>{t.label}</span>
               </button>
             );
           })}
         </div>
 
-        {/* Dismissible discovery hint */}
         {settings.showToolHints && !hintDismissed && (
           <div className="hint-bar">
-            <span>LMB interact • RMB orbit • Scroll zoom • Space pause</span>
+            <span>LMB intervene • RMB orbit • Scroll zoom • T tech • P society • Space pause</span>
             <button
               className="hint-dismiss"
               onClick={dismissHint}
@@ -457,7 +572,7 @@ export const HudOverlay: React.FC<Props> = ({ controller }) => {
         )}
       </div>
 
-      {/* Bottom Right: Pause, Simulation Speed, Observation Mode */}
+      {/* Bottom Right: Multi-Timescale Clock Controls (Pause, 0.5x .. 30x Historical Acceleration) */}
       <div className="panel bottom-right hud-interactive" aria-label="Simulation speed controls">
         <button
           className={`speed-btn ${summary?.paused ? 'active' : ''}`}
@@ -474,7 +589,7 @@ export const HudOverlay: React.FC<Props> = ({ controller }) => {
             className={`speed-btn ${!summary?.paused && summary?.speed === spd ? 'active' : ''}`}
             onClick={() => controller?.setSpeed(spd)}
             aria-label={`Set simulation speed to ${spd}x`}
-            title={`${spd}× speed`}
+            title={spd === 30 ? '30× Historical Acceleration (~1 yr/sec)' : `${spd}× speed`}
           >
             {spd}×
           </button>

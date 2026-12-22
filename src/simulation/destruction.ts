@@ -1,9 +1,10 @@
 import type { EventBus } from '@/core/eventBus';
 import type { JournalCause } from '@/core/types';
 import type { SeededRNG } from '@/core/rng';
-import { getMaterial, MaterialId } from '@/world/materials';
+import { getMaterial, isBuildingMaterial, MaterialId } from '@/world/materials';
 import { VoxelWorld } from '@/world/VoxelWorld';
 import type { DebrisSystem } from './debris';
+import type { FluidHeatSystem } from './fluids';
 import type { SupportSystem } from './support';
 
 export interface DestructionResult {
@@ -396,4 +397,288 @@ export function applyQuake(
 
   events.emit('quake_triggered', { x: cx, z: cz, radius: r, intensity, collapsed: fractured });
   return fractured;
+}
+
+
+export interface TerraformResult {
+  changedCount: number;
+}
+
+/**
+ * Divine Shape-Earth ability (`raise` or `lower`): sculpts earthen flood levees,
+ * agricultural terraces, land bridges, or drainage basins without overwriting intact buildings
+ * or breaking the island's bedrock foundation.
+ */
+export function applyTerraform(
+  world: VoxelWorld,
+  debris: DebrisSystem,
+  support: SupportSystem,
+  events: EventBus,
+  rng: SeededRNG,
+  cx: number,
+  cz: number,
+  radius: number,
+  mode: 'raise' | 'lower',
+  strength = 0.7
+): TerraformResult {
+  const r = Math.max(1.5, Math.min(9.5, radius));
+  const minX = Math.max(3, Math.floor(cx - r));
+  const maxX = Math.min(world.sizeX - 4, Math.ceil(cx + r));
+  const minZ = Math.max(3, Math.floor(cz - r));
+  const maxZ = Math.min(world.sizeZ - 4, Math.ceil(cz + r));
+
+  let changedCount = 0;
+  let bMinY = world.sizeY - 1;
+  let bMaxY = 2;
+
+  for (let z = minZ; z <= maxZ; z++) {
+    for (let x = minX; x <= maxX; x++) {
+      const dist = Math.hypot(x + 0.5 - cx, z + 0.5 - cz);
+      if (dist > r) continue;
+
+      const falloff = 1 - dist / r;
+      const topY = world.getSurfaceHeight(x, z);
+      if (topY <= 3) continue;
+      const topMat = world.getFast(x, topY - 1, z);
+
+      // Protect built architecture from accidental overwrite
+      if (isBuildingMaterial(topMat)) continue;
+
+      const layers = Math.max(1, Math.round((0.8 + strength * 1.4) * (0.4 + 0.6 * falloff)));
+
+      if (mode === 'raise') {
+        // Clear light vegetation cap before raising terrain
+        let writeBase = topY;
+        if (topMat === MaterialId.FOLIAGE || topMat === MaterialId.BERRY_BUSH) {
+          world.set(x, topY - 1, z, MaterialId.AIR, true);
+          writeBase = world.getSurfaceHeight(x, z);
+        }
+        if (writeBase >= world.sizeY - 8) continue;
+
+        const prevCap = world.getFast(x, writeBase - 1, z);
+        if (prevCap === MaterialId.GRASS || prevCap === MaterialId.FLOWER_GRASS) {
+          world.set(x, writeBase - 1, z, MaterialId.SOIL, true);
+        }
+
+        for (let dy = 0; dy < layers; dy++) {
+          const y = writeBase + dy;
+          if (y >= world.sizeY - 7) break;
+          const isTop = dy === layers - 1;
+          const fillMat =
+            y >= 38
+              ? MaterialId.ROCK
+              : isTop
+              ? MaterialId.GRASS
+              : y >= 32
+              ? MaterialId.ROCK
+              : MaterialId.SOIL;
+          world.set(x, y, z, fillMat, true);
+          changedCount++;
+          bMinY = Math.min(bMinY, Math.max(2, writeBase - 1));
+          bMaxY = Math.max(bMaxY, y);
+        }
+      } else {
+        // Lower Earth gently above bedrock
+        let curTop = topY;
+        for (let dy = 0; dy < layers; dy++) {
+          if (curTop <= 5) break;
+          const m = world.getFast(x, curTop - 1, z);
+          if (m === MaterialId.BEDROCK || isBuildingMaterial(m)) break;
+          world.set(x, curTop - 1, z, MaterialId.AIR, true);
+          changedCount++;
+          bMinY = Math.min(bMinY, curTop - 1);
+          bMaxY = Math.max(bMaxY, curTop);
+          curTop--;
+        }
+        if (curTop > 5) {
+          const exposed = world.getFast(x, curTop - 1, z);
+          if (exposed === MaterialId.SOIL && curTop >= 15 && curTop <= 34) {
+            world.set(x, curTop - 1, z, MaterialId.GRASS, true);
+          }
+        }
+      }
+    }
+  }
+
+  if (changedCount > 0) {
+    const py = world.getSurfaceHeight(cx, cz);
+    for (let i = 0; i < 8; i++) {
+      debris.spawnParticle(
+        'dust',
+        cx + rng.range(-r * 0.5, r * 0.5),
+        py + 0.6,
+        cz + rng.range(-r * 0.5, r * 0.5),
+        rng.range(-1.4, 1.4),
+        rng.range(0.7, 2.4),
+        rng.range(-1.4, 1.4),
+        1.1,
+        mode === 'raise' ? [0.56, 0.66, 0.42] : [0.58, 0.49, 0.38],
+        0.8,
+        0.48
+      );
+    }
+    support.enqueueRegion(minX, Math.max(2, bMinY), minZ, maxX, Math.min(world.sizeY - 1, bMaxY + 2), maxZ);
+    events.emit('terrain_changed', {
+      minX,
+      minY: Math.max(2, bMinY),
+      minZ,
+      maxX,
+      maxY: Math.min(world.sizeY - 1, bMaxY),
+      maxZ,
+      cause: 'player',
+    });
+    events.emit('terraform_triggered', {
+      x: cx,
+      y: py,
+      z: cz,
+      mode,
+      changedCount,
+    });
+  }
+
+  return { changedCount };
+}
+
+export interface NurtureResult {
+  restoredSoil: number;
+  sproutedPlants: number;
+}
+
+/**
+ * Divine Nurture ability: heals ash/scorched soil into living grass and encourages
+ * wild berry shrubs and young trees on fertile open land.
+ */
+export function applyNurture(
+  world: VoxelWorld,
+  fluids: FluidHeatSystem,
+  debris: DebrisSystem,
+  events: EventBus,
+  rng: SeededRNG,
+  cx: number,
+  cz: number,
+  radius: number
+): NurtureResult {
+  const r = Math.max(2, Math.min(12, radius));
+  const minX = Math.max(4, Math.floor(cx - r));
+  const maxX = Math.min(world.sizeX - 5, Math.ceil(cx + r));
+  const minZ = Math.max(4, Math.floor(cz - r));
+  const maxZ = Math.min(world.sizeZ - 5, Math.ceil(cz + r));
+
+  let restoredSoil = 0;
+  let sproutedPlants = 0;
+  let bMinY = world.sizeY - 1;
+  let bMaxY = 2;
+
+  for (let z = minZ; z <= maxZ; z++) {
+    for (let x = minX; x <= maxX; x++) {
+      const dist = Math.hypot(x + 0.5 - cx, z + 0.5 - cz);
+      if (dist > r) continue;
+      if (fluids.getWaterAt(x, z) > 0.12 || fluids.getLavaAt(x, z) > 0.02 || fluids.getHeatAt(x, z) > 0.18) {
+        continue;
+      }
+
+      const topY = world.getSurfaceHeight(x, z);
+      if (topY < 13 || topY > 36) continue;
+      const topMat = world.getFast(x, topY - 1, z);
+      if (isBuildingMaterial(topMat)) continue;
+
+      // Restore ash, rubble, bare soil, or cooled lava crust into fertile meadow grass
+      if (
+        topMat === MaterialId.SOIL ||
+        topMat === MaterialId.ASH ||
+        topMat === MaterialId.RUBBLE ||
+        (topMat === MaterialId.COOLED_LAVA && rng.chance(0.45))
+      ) {
+        const grassMat = rng.chance(0.28) ? MaterialId.FLOWER_GRASS : MaterialId.GRASS;
+        world.set(x, topY - 1, z, grassMat, true);
+        restoredSoil++;
+        bMinY = Math.min(bMinY, topY - 1);
+        bMaxY = Math.max(bMaxY, topY);
+      }
+
+      const curMat = world.getFast(x, topY - 1, z);
+      if ((curMat === MaterialId.GRASS || curMat === MaterialId.FLOWER_GRASS) && sproutedPlants < 5) {
+        // Check local clearance so we don't crowd buildings or existing trunks
+        let clear = true;
+        for (let dz = -2; dz <= 2 && clear; dz++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const ny = world.getSurfaceHeight(x + dx, z + dz);
+            const nm = ny > 0 ? world.getFast(x + dx, ny - 1, z + dz) : MaterialId.AIR;
+            if (
+              isBuildingMaterial(nm) ||
+              nm === MaterialId.WOOD ||
+              nm === MaterialId.FOLIAGE ||
+              nm === MaterialId.BERRY_BUSH ||
+              nm === MaterialId.FARM ||
+              nm === MaterialId.PATH
+            ) {
+              clear = false;
+              break;
+            }
+          }
+        }
+        if (clear && rng.chance(0.14)) {
+          if (rng.chance(0.5)) {
+            world.set(x, topY, z, MaterialId.BERRY_BUSH, true);
+            bMinY = Math.min(bMinY, topY);
+            bMaxY = Math.max(bMaxY, topY + 1);
+          } else {
+            const trunkH = rng.int(2, 3);
+            for (let ty = 0; ty < trunkH; ty++) {
+              world.set(x, topY + ty, z, MaterialId.WOOD, true);
+            }
+            const cy = topY + trunkH;
+            for (let dz = -1; dz <= 1; dz++) {
+              for (let dx = -1; dx <= 1; dx++) {
+                if (Math.abs(dx) + Math.abs(dz) <= 2) {
+                  world.set(x + dx, cy, z + dz, MaterialId.FOLIAGE, true);
+                }
+              }
+            }
+            world.set(x, cy + 1, z, MaterialId.FOLIAGE, true);
+            bMinY = Math.min(bMinY, topY);
+            bMaxY = Math.max(bMaxY, cy + 2);
+          }
+          sproutedPlants++;
+        }
+      }
+    }
+  }
+
+  const py = world.getSurfaceHeight(cx, cz);
+  for (let i = 0; i < 10; i++) {
+    debris.spawnParticle(
+      'leaf',
+      cx + rng.range(-r * 0.6, r * 0.6),
+      py + rng.range(0.4, 2.2),
+      cz + rng.range(-r * 0.6, r * 0.6),
+      rng.range(-0.9, 0.9),
+      rng.range(0.6, 2.0),
+      rng.range(-0.9, 0.9),
+      1.3,
+      [0.46, 0.78, 0.42],
+      0.85,
+      0.7
+    );
+  }
+
+  if (restoredSoil > 0 || sproutedPlants > 0) {
+    events.emit('terrain_changed', {
+      minX,
+      minY: Math.max(2, bMinY),
+      minZ,
+      maxX,
+      maxY: Math.min(world.sizeY - 1, bMaxY),
+      maxZ,
+      cause: 'player',
+    });
+  }
+  events.emit('nurture_triggered', {
+    x: cx,
+    y: py,
+    z: cz,
+    sproutedCount: sproutedPlants + restoredSoil,
+  });
+
+  return { restoredSoil, sproutedPlants };
 }

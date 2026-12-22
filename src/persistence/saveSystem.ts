@@ -1,18 +1,22 @@
-import { DEFAULT_SETTINGS, type GameSettings } from '@/core/types';
+import { DEFAULT_SETTINGS, type EraId, type GameSettings, type ScenarioMode } from '@/core/types';
 import type { WorldSavePayload } from '@/simulation/SimulationEngine';
 
 const DB_NAME = 'survivoors_storage_v1';
 const STORE_NAME = 'saves';
-const SAVE_KEY = 'sleeping_mountain_slot_v3';
+const SAVE_KEY = 'sleeping_mountain_slot_v4';
+const LEGACY_V3_KEY = 'sleeping_mountain_slot_v3';
 const LEGACY_V2_KEY = 'sleeping_mountain_slot_v2';
 const LEGACY_SAVE_KEY = 'sleeping_mountain_slot_1';
 const SETTINGS_KEY = 'survivoors_settings_v1';
-const FALLBACK_SAVE_KEY = 'survivoors_save_fallback_v3';
+const FALLBACK_SAVE_KEY = 'survivoors_save_fallback_v4';
 
 export interface SaveMetaInfo {
   exists: boolean;
   savedAt?: string;
   day?: number;
+  year?: number;
+  era?: EraId;
+  mode?: ScenarioMode;
   populationAlive?: number;
 }
 
@@ -48,7 +52,6 @@ export async function saveWorldSnapshot(payload: WorldSavePayload): Promise<{ ok
       db.close();
       return { ok: true };
     }
-    // Fallback to localStorage if IDB is unavailable
     localStorage.setItem(FALLBACK_SAVE_KEY, JSON.stringify(payload));
     return { ok: true };
   } catch (err) {
@@ -65,37 +68,19 @@ export async function loadWorldSnapshot(): Promise<
   try {
     const db = await openDB();
     if (db) {
-      const result = await new Promise<unknown>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const req = tx.objectStore(STORE_NAME).get(SAVE_KEY);
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-      });
-      if (result) {
-        db.close();
-        return { ok: true, payload: result as WorldSavePayload };
+      for (const key of [SAVE_KEY, LEGACY_V3_KEY, LEGACY_V2_KEY, LEGACY_SAVE_KEY]) {
+        const result = await new Promise<unknown>((resolve) => {
+          const tx = db.transaction(STORE_NAME, 'readonly');
+          const req = tx.objectStore(STORE_NAME).get(key);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+        });
+        if (result) {
+          db.close();
+          return { ok: true, payload: result as WorldSavePayload };
+        }
       }
-      // Check preserved legacy v2/v1 saves without ever deleting them
-      const legacyV2 = await new Promise<unknown>((resolve) => {
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const req = tx.objectStore(STORE_NAME).get(LEGACY_V2_KEY);
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
-      });
-      if (legacyV2) {
-        db.close();
-        return { ok: true, payload: legacyV2 as WorldSavePayload };
-      }
-      const legacy = await new Promise<unknown>((resolve) => {
-        const tx = db.transaction(STORE_NAME, 'readonly');
-        const req = tx.objectStore(STORE_NAME).get(LEGACY_SAVE_KEY);
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
-      });
       db.close();
-      if (legacy) {
-        return { ok: true, payload: legacy as WorldSavePayload };
-      }
     }
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(FALLBACK_SAVE_KEY) : null;
     if (!raw) {
@@ -116,10 +101,14 @@ export async function getSaveMeta(): Promise<SaveMetaInfo> {
   if (!res.ok) return { exists: false };
   const alive =
     res.payload.civilization?.villagers?.filter((v) => v.status !== 'deceased').length ?? 0;
+  const year = Math.max(1, Math.floor(res.payload.civilization?.yearFloat ?? 1));
   return {
     exists: true,
     savedAt: res.payload.savedAt,
     day: res.payload.day,
+    year,
+    era: res.payload.civilization?.era,
+    mode: res.payload.civilization?.scenarioMode,
     populationAlive: alive,
   };
 }

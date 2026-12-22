@@ -625,9 +625,11 @@ export class DioramaScene {
 
     const colorMap: Record<ToolId, string> = {
       inspect: '#E4BF7B',
+      terraform: '#B9975B',
       impact: '#E96837',
       carve: '#DFB668',
       rain: '#7DB4C7',
+      nurture: '#7CC46E',
       quake: '#D89660',
       volcano: '#E96837',
     };

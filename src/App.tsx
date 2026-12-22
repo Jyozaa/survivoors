@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { GameController } from './app/GameController';
 import { useGameStore } from './app/gameStore';
+import { CivilizationPanels } from './ui/CivilizationPanels';
 import { ContextInspector } from './ui/ContextInspector';
 import { HudOverlay } from './ui/HudOverlay';
 import { Modals } from './ui/Modals';
@@ -16,7 +17,6 @@ export const App: React.FC = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    // Verify WebGL 2 capability gracefully before booting Three.js
     const testCtx = canvas.getContext('webgl2');
     if (!testCtx) {
       setWebglError(
@@ -29,7 +29,6 @@ export const App: React.FC = () => {
     try {
       ctrl = new GameController(canvas);
       setController(ctrl);
-      // Expose read-only debug handle for automated browser verification without polluting gameplay
       (window as unknown as { __SURVIVOORS__?: GameController }).__SURVIVOORS__ = ctrl;
     } catch (err) {
       setWebglError(err instanceof Error ? err.message : 'Unable to initialize 3D WebGL renderer.');
@@ -71,6 +70,7 @@ export const App: React.FC = () => {
       />
       <HudOverlay controller={controller} />
       <ContextInspector controller={controller} />
+      <CivilizationPanels controller={controller} />
       <Modals controller={controller} />
     </main>
   );
